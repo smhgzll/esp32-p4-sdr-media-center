@@ -1,0 +1,16 @@
+# ESP-IDF build output and downloaded components
+sdr7b/build/
+sdr7b/build-*/
+sdr7b/managed_components/
+sdr7b/sdkconfig
+sdr7b/sdkconfig.old
+sdr7b/dependencies.lock.bak
+
+# local reference checkouts (not part of this project)
+upstream-esp-rtl-sdr/
+upstream-orcsdr/
+waveshare-7b/
+
+# recordings of broadcasts
+*.wav
+*.iq

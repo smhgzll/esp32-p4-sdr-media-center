@@ -1,0 +1,22 @@
+menu "sdr7b receiver"
+
+    config SDR7B_DEFAULT_FREQ_HZ
+        int "Initial frequency (Hz) on first boot"
+        default 100000000
+        help
+            Used until a frequency has been saved to NVS.
+
+    config SDR7B_WFM_DEEMPH_US
+        int "WFM de-emphasis time constant (us)"
+        default 50
+        help
+            50 us for Europe/Turkey, 75 us for the Americas/Korea.
+
+    config SDR7B_DISPLAY_ROTATE_180
+        bool "Rotate display 180 degrees (Waveshare default orientation)"
+        default y
+        help
+            The Waveshare BSP and most of its examples use 180 degrees.
+            Turn off if the picture is upside down on your unit.
+
+endmenu
