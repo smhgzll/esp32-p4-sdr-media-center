@@ -101,8 +101,8 @@ images are not interchangeable:
 
 | Chip revision | File |
 | --- | --- |
-| v3.x (current boards) | `sdr7b-v0.1.0-esp32p4-rev3.bin` |
-| v1.x (early boards) | `sdr7b-v0.1.0-esp32p4-rev1.bin` |
+| v3.x (current boards) | `sdr7b-v0.2.0-esp32p4-rev3.bin` |
+| v1.x (early boards) | `sdr7b-v0.2.0-esp32p4-rev1.bin` |
 
 Not sure which you have? The flasher prints it (`Chip is ESP32-P4 (revision v3.2)`), or run:
 
@@ -123,11 +123,23 @@ python -m esptool --chip esp32p4 -p PORT chip_id
 - **Command line:**
 
   ```bash
-  python -m esptool --chip esp32p4 -p PORT write_flash 0x0 sdr7b-v0.1.0-esp32p4-rev3.bin
+  python -m esptool --chip esp32p4 -p PORT write_flash 0x0 sdr7b-v0.2.0-esp32p4-rev3.bin
   ```
 
 If the port does not show up, hold **BOOT**, press and release **RESET**, then release
 **BOOT** and try again. Check the download with `SHA256SUMS.txt` if you like.
+
+**Writing the full image at `0x0` resets the saved settings.** That includes stations, theme, EQ and
+Bluetooth pairings. To update from v0.1.0 and keep them, use the app-only file instead. It is on the
+[GitHub release](https://github.com/smhgzll/sdr7b/releases): `sdr7b-v0.2.0-esp32p4-rev3-app.bin`, or the
+`rev1` one. Write it at `0x20000`:
+
+```bash
+python -m esptool --chip esp32p4 -p PORT write_flash 0x20000 sdr7b-v0.2.0-esp32p4-rev3-app.bin
+```
+
+The Bluetooth audio feature also needs the experimental ESP32-C6 firmware. The image carries it, but installs
+it only when you ask for it; see [Bluetooth](#bluetooth-headphones-and-speakers-experimental).
 
 ## Build from source
 
