@@ -38,14 +38,16 @@
 #include "dab_mot.h"
 #include "dab_sls.h"
 #include "usb_info.h"
+#include "atv_rx.h"
+#include "sdr_perf.h"
 
 static const char *TAG = "radio";
 
 #define LISTEN_RATE     DSP_IQ_RATE
 #define ADSB_RATE       2000000
 #define XFER_BYTES      16384
-#define XFER_COUNT      6
-#define POOL_SLOTS      24
+#define XFER_COUNT      8   /* 8 x 16 KiB in flight: ~20 ms at 3.2 MS/s */
+#define POOL_SLOTS      32  /* 512 KiB PSRAM: ~80 ms of IQ at 3.2 MS/s */
 #define SPECTRUM_FPS    25
 #define BOOT_VOLUME     5
 
@@ -68,6 +70,8 @@ typedef enum {
     CMD_APP,
     CMD_DAB_TUNE,
     CMD_DAB_SCAN,
+    CMD_ATV,
+    CMD_IDLE,
 } cmd_type_t;
 
 typedef struct {
@@ -78,6 +82,7 @@ typedef struct {
     uint8_t *data;
     size_t bytes;
     uint32_t freq;
+    uint32_t seq;
 } slot_t;
 
 static esp_rtl_sdr_handle_t s_sdr;
@@ -93,6 +98,7 @@ static volatile bool s_app_dirty;
 static volatile bool s_deemph_dirty;
 static volatile bool s_loc_dirty;
 static volatile uint32_t s_app_drops;
+static volatile uint32_t s_rx_bytes;     /* delivered by the driver, incl. dropped blocks */
 static volatile radio_app_t s_running_app = RADIO_APP_COUNT; /* app the stream was started for */
 
 static spectrum_t *s_spec;
@@ -127,12 +133,17 @@ static volatile uint32_t s_dab_pending_sid;
 static dab_mot_t *s_mot;
 static volatile bool s_mot_reset;
 
+/* analog TV: AUDIO mode runs the listen chain on the sound carrier */
+static volatile bool s_atv_audio;
+static volatile uint32_t s_atv_sound_hz;
+
 static int64_t s_save_due_us;
+static volatile bool s_idle;
 static int64_t s_next_start_us;   /* backoff after a failed start */
 
 const char *radio_app_name(radio_app_t app)
 {
-    static const char *n[RADIO_APP_COUNT] = {"Listen", "ADS-B", "AIS", "ISM 433", "DAB+"};
+    static const char *n[RADIO_APP_COUNT] = {"Listen", "ADS-B", "AIS", "ISM 433", "DAB+", "TV", "Bench"};
     return app < RADIO_APP_COUNT ? n[app] : "?";
 }
 
@@ -295,6 +306,31 @@ static void app_tuning(radio_app_t app, const radio_snapshot_t *st, uint32_t *ce
         *rate = DAB_RATE;
         break;
     }
+    case RADIO_APP_ATV: {
+        uint32_t r, snd;
+        bool aud;
+        atv_rx_get_tuning(center, &r, &aud, &snd);
+        if (!esp_rtl_sdr_quantize_sample_rate(r, rate)) {
+            *rate = ESP_RTL_SDR_RATE_2400K;
+        }
+        s_atv_sound_hz = snd;
+        s_atv_audio = aud;
+        break;
+    }
+    case RADIO_APP_BENCH: {
+        /* on the TV channel: the decoder workload phase gets a real signal if there is one */
+        uint32_t r, snd;
+        bool aud;
+        atv_rx_get_tuning(center, &r, &aud, &snd);
+        if (aud) {
+            *center = snd; /* keep it simple: same LO as the picture would use */
+        }
+        if (!esp_rtl_sdr_quantize_sample_rate(sdrp_bench_rate(), rate)) {
+            *rate = 0;
+        }
+        s_atv_audio = false;
+        break;
+    }
     default:
         *center = pick_center(st->vfo_hz, 0, st->mode);
         *rate = LISTEN_RATE;
@@ -313,6 +349,9 @@ static void on_event(esp_rtl_sdr_event_t ev, const void *payload, void *ctx)
     case ESP_RTL_SDR_EVT_IQ_BLOCK: {
         const esp_rtl_sdr_iq_block_t *blk = payload;
         uint8_t idx;
+        if (blk) {
+            s_rx_bytes += (uint32_t)blk->bytes;
+        }
         if (!blk || xQueueReceive(s_free_q, &idx, 0) != pdTRUE) {
             s_app_drops++;
             return;
@@ -322,6 +361,7 @@ static void on_event(esp_rtl_sdr_event_t ev, const void *payload, void *ctx)
         memcpy(s->data, blk->data, n);
         s->bytes = n;
         s->freq = blk->frequency_hz ? blk->frequency_hz : s_state.center_hz;
+        s->seq = blk->sequence;
         xQueueSend(s_fill_q, &idx, 0);
         break;
     }
@@ -437,6 +477,8 @@ static void dsp_task(void *arg)
 
     static float audio[4096]; /* 2048 stereo frames */
     bool sql_open = true;
+    uint32_t last_seq = 0;
+    radio_app_t chain_app = RADIO_APP_COUNT;
     uint32_t last_vfo = 0;
     int64_t busy_us = 0, window_start = esp_timer_get_time();
 
@@ -461,10 +503,18 @@ static void dsp_task(void *arg)
         const double lat = s_state.loc_lat, lon = s_state.loc_lon;
         portEXIT_CRITICAL(&s_lock);
 
+        if (app != chain_app) {
+            /* TV sound uses its own de-emphasis and the FM (or AM) demodulator */
+            chain_app = app;
+            s_deemph_dirty = true;
+            s_mode_dirty = true;
+        }
         if (s_deemph_dirty) {
             s_deemph_dirty = false;
-            dsp_chain_set_deemph(chain, deemph);
+            dsp_chain_set_deemph(chain, app == RADIO_APP_ATV ? atv_rx_deemph() : deemph);
         }
+        const bool gap = s->seq != last_seq + 1;
+        last_seq = s->seq;
         if (s_loc_dirty) {
             s_loc_dirty = false;
             adsb_set_receiver(adsb, lat, lon, locv);
@@ -480,7 +530,11 @@ static void dsp_task(void *arg)
                 ais_reset(ais);
             } else if (app == RADIO_APP_ISM) {
                 ism_reset(ism);
-            } else if (app == RADIO_APP_DAB) {
+            }
+            if (app != RADIO_APP_ATV) {
+                atv_rx_release();
+            }
+            if (app == RADIO_APP_DAB) {
                 if (!s_dab_rx) {
                     s_dabplus = dabplus_create(dab_au_cb, NULL);
                     s_dab_rx = dab_rx_create();
@@ -504,7 +558,7 @@ static void dsp_task(void *arg)
         }
         if (s_mode_dirty) {
             s_mode_dirty = false;
-            dsp_chain_set_mode(chain, mode);
+            dsp_chain_set_mode(chain, app != RADIO_APP_ATV ? mode : atv_rx_sound_is_am() ? DEMOD_AM : DEMOD_WFM);
             aprs_reset(aprs);
             pocsag_reset(pocsag);
             acars_reset(acars);
@@ -553,6 +607,27 @@ static void dsp_task(void *arg)
             break;
         case RADIO_APP_ISM:
             ism_process(ism, s->data, s->bytes, s->freq, now_ms());
+            break;
+        case RADIO_APP_ATV:
+            if (s_atv_audio) {
+                dsp_chain_set_offset(chain, (int32_t)((int64_t)s_atv_sound_hz - (int64_t)s->freq));
+                const size_t n = dsp_chain_process(chain, s->data, s->bytes, audio, sizeof(audio) / sizeof(audio[0]) / 2);
+                dbfs = dsp_chain_channel_dbfs(chain);
+                audio_out_push_stereo(audio, n);
+            } else {
+                atv_rx_set_bench_load(false); /* this task owns the flag: no race with the benchmark's end */
+                atv_rx_process(s->data, s->bytes, s->freq, rate, gap);
+            }
+            break;
+        case RADIO_APP_BENCH:
+            sdrp_bench_block(s->bytes, gap);
+            if (sdrp_bench_with_decoder()) {
+                /* worst case of real reception, whatever is on the TV channel:
+                 * a locked test picture, drawn, interference canceller on */
+                atv_rx_set_bench_load(true);
+                atv_rx_viewing();
+                atv_rx_process(s->data, s->bytes, s->freq, rate, gap);
+            }
             break;
         case RADIO_APP_DAB:
             if (s_dab_rx) {
@@ -607,6 +682,9 @@ static void apply_gain(void)
         return;
     }
     esp_err_t err;
+    if (s_running_app == RADIO_APP_ATV) {
+        return; /* atv_rx_control_tick() decides */
+    }
     if ((s_running_app == RADIO_APP_ADSB || s_running_app == RADIO_APP_DAB) && st.gain_count > 0) {
         /* ADS-B and DAB want a fixed high gain: tuner AGC hurts pulse detection
          * (ADS-B) and the weak, wide OFDM block (DAB). */
@@ -655,11 +733,18 @@ static void read_device_caps(void)
     memcpy(s_state.gains, gains, sizeof(int) * count);
     portEXIT_CRITICAL(&s_lock);
     ESP_LOGI(TAG, "device: %s caps=0x%08x gains=%u", s_state.device, (unsigned)caps, (unsigned)count);
+    {
+        char ident[sizeof(s_state.device)];
+        portENTER_CRITICAL(&s_lock);
+        memcpy(ident, s_state.device, sizeof(ident));
+        portEXIT_CRITICAL(&s_lock);
+        sdrp_set_device(ident);
+    }
 }
 
 static void try_start(void)
 {
-    if (esp_rtl_sdr_get_state(s_sdr) != ESP_RTL_SDR_STATE_IDLE ||
+    if (s_idle || esp_rtl_sdr_get_state(s_sdr) != ESP_RTL_SDR_STATE_IDLE ||
         esp_timer_get_time() < s_next_start_us) {
         return;
     }
@@ -672,6 +757,13 @@ static void try_start(void)
     radio_get_snapshot(&st);
     uint32_t center, rate;
     app_tuning(st.app, &st, &center, &rate);
+    if (rate == 0) {
+        if (st.app == RADIO_APP_BENCH) {
+            sdrp_bench_start_failed();
+        }
+        s_next_start_us = esp_timer_get_time() + 500000;
+        return;
+    }
 
     set_status(RADIO_STARTING);
     ESP_LOGI(TAG, "starting %s: free internal %u (largest %u), psram %u", radio_app_name(st.app),
@@ -684,6 +776,9 @@ static void try_start(void)
         ESP_LOGW(TAG, "start %s @%u/%u: %s", radio_app_name(st.app), (unsigned)center,
                  (unsigned)rate, esp_rtl_sdr_err_to_name(err));
         set_message("start failed: %s", err);
+        if (st.app == RADIO_APP_BENCH) {
+            sdrp_bench_start_failed();
+        }
         set_status(err == ESP_RTL_SDR_ERR_NO_DEVICE ? RADIO_NO_DEVICE : RADIO_FAULT);
         s_next_start_us = esp_timer_get_time() + 2000000;
         if (esp_rtl_sdr_get_state(s_sdr) == ESP_RTL_SDR_STATE_FAULT) {
@@ -694,6 +789,11 @@ static void try_start(void)
     }
     s_running_app = st.app;
     s_app_dirty = true;
+    if (st.app == RADIO_APP_ATV) {
+        atv_rx_stream_started(center, rate);
+    } else {
+        atv_rx_stream_stopped();
+    }
     portENTER_CRITICAL(&s_lock);
     s_state.center_hz = center;
     s_state.sample_rate = rate;
@@ -773,6 +873,11 @@ static void poll_usb_stats(bool streaming)
     portENTER_CRITICAL(&s_lock);
     s_usb = u;
     portEXIT_CRITICAL(&s_lock);
+}
+
+uint32_t radio_rx_bytes(void)
+{
+    return s_rx_bytes;
 }
 
 void radio_get_usb_stats(radio_usb_stats_t *out)
@@ -882,6 +987,89 @@ static void dab_scan_step(void)
     s_scan_due_us = esp_timer_get_time() + DAB_SCAN_DWELL_MS * 1000LL;
 }
 
+static void atv_control(void)
+{
+    if (s_running_app != RADIO_APP_ATV || esp_rtl_sdr_get_state(s_sdr) != ESP_RTL_SDR_STATE_STREAMING) {
+        return;
+    }
+    radio_snapshot_t st;
+    radio_get_snapshot(&st);
+    if (st.app != RADIO_APP_ATV) {
+        return;
+    }
+    if (sdrp_atv_watch(now_ms(), st.sample_rate, s_rx_bytes, s_app_drops, st.usb_overruns, atv_rx_cpu_pct())) {
+        /* lower rate: restart the stream (the TV channel is kept) */
+        esp_rtl_sdr_stop(s_sdr, 0);
+        atv_rx_stream_stopped();
+        s_next_start_us = 0;
+        try_start();
+        return;
+    }
+    atv_action_t act;
+    atv_rx_control_tick(now_ms(), st.gains, st.gain_count, &act);
+    if (act.restart) {
+        esp_rtl_sdr_stop(s_sdr, 0);
+        atv_rx_stream_stopped();
+        s_next_start_us = 0;
+        try_start();
+        return;
+    }
+    if (act.retune && act.center_hz != st.center_hz) {
+        const esp_err_t err = esp_rtl_sdr_retune_hz(s_sdr, act.center_hz);
+        if (err == ESP_OK) {
+            uint32_t c, r, snd;
+            bool aud;
+            atv_rx_get_tuning(&c, &r, &aud, &snd);
+            s_atv_sound_hz = snd;
+            portENTER_CRITICAL(&s_lock);
+            s_state.center_hz = act.center_hz;
+            portEXIT_CRITICAL(&s_lock);
+            atv_rx_stream_started(act.center_hz, st.sample_rate);
+        } else {
+            set_message("retune failed: %s", err);
+        }
+    }
+    if (act.gain && st.has_gain) {
+        esp_err_t err;
+        if (act.gain_hw_auto && st.has_auto_gain) {
+            err = esp_rtl_sdr_set_tuner_gain_mode(s_sdr, ESP_RTL_SDR_GAIN_MODE_AUTO);
+        } else {
+            err = esp_rtl_sdr_set_tuner_gain_mode(s_sdr, ESP_RTL_SDR_GAIN_MODE_MANUAL);
+            if (err == ESP_OK) {
+                err = esp_rtl_sdr_set_tuner_gain(s_sdr, act.gain_tenth_db);
+            }
+        }
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "ATV gain: %s", esp_rtl_sdr_err_to_name(err));
+        }
+    }
+}
+
+static void bench_control(void)
+{
+    radio_snapshot_t st;
+    radio_get_snapshot(&st);
+    if (st.app != RADIO_APP_BENCH) {
+        return;
+    }
+    const bool streaming = esp_rtl_sdr_get_state(s_sdr) == ESP_RTL_SDR_STATE_STREAMING &&
+                           s_running_app == RADIO_APP_BENCH;
+    sdrp_action_t act;
+    sdrp_bench_tick(now_ms(), streaming, streaming ? st.sample_rate : 0, st.dsp_load, s_app_drops, &act);
+    if (act.restart) {
+        if (esp_rtl_sdr_get_state(s_sdr) == ESP_RTL_SDR_STATE_STREAMING) {
+            esp_rtl_sdr_stop(s_sdr, 0);
+        }
+        s_next_start_us = 0;
+        try_start();
+    }
+}
+
+static void atv_wake(void)
+{
+    post(CMD_ATV);
+}
+
 static void control_task(void *arg)
 {
     (void)arg;
@@ -891,6 +1079,8 @@ static void control_task(void *arg)
     cfg.transfer_bytes = XFER_BYTES;
     cfg.transfer_count = XFER_COUNT;
     cfg.delivery_mode = ESP_RTL_SDR_DELIVERY_CALLBACK;
+    /* USB owner task (and our on_event copy) on core 0: core 1 belongs to the DSP */
+    cfg.usb_task_core_id = 0;
 
     esp_err_t err = esp_rtl_sdr_install(&cfg, &s_sdr);
     if (err == ESP_RTL_SDR_ERR_USB_SAFE_MODE) {
@@ -912,11 +1102,16 @@ static void control_task(void *arg)
              esp_rtl_sdr_get_version_string(),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     /* DSP buffers are allocated only after the driver has what it needs. */
-    xTaskCreatePinnedToCore(dsp_task, "dsp", 12288, NULL, 12, NULL, 1);
+    TaskHandle_t dsp_h = NULL;
+    xTaskCreatePinnedToCore(dsp_task, "dsp", 12288, NULL, 12, &dsp_h, 1);
+    if (dsp_h) {
+        ESP_LOGI(TAG, "DSP task stack at %p", (void *)pxTaskGetStackStart(dsp_h));
+    }
 
     while (true) {
         cmd_t c;
-        if (xQueueReceive(s_cmd_q, &c, pdMS_TO_TICKS(s_scan_due_us ? 100 : 500)) == pdTRUE) {
+        const bool fast = s_scan_due_us || s_running_app == RADIO_APP_ATV || s_state.app == RADIO_APP_BENCH;
+        if (xQueueReceive(s_cmd_q, &c, pdMS_TO_TICKS(fast ? 50 : 500)) == pdTRUE) {
             const bool streaming = esp_rtl_sdr_get_state(s_sdr) == ESP_RTL_SDR_STATE_STREAMING;
             switch (c.type) {
             case CMD_DEVICE_CHANGED:
@@ -931,6 +1126,9 @@ static void control_task(void *arg)
                 if (streaming && st.app != s_running_app) {
                     /* sample rate / centre change: full restart of the stream */
                     esp_rtl_sdr_stop(s_sdr, 0);
+                    if (s_running_app == RADIO_APP_ATV) {
+                        atv_rx_stream_stopped();
+                    }
                     s_next_start_us = 0;
                 }
                 try_start();
@@ -956,6 +1154,18 @@ static void control_task(void *arg)
                 }
                 break;
             }
+            case CMD_ATV:
+                break; /* handled by atv_control() below */
+            case CMD_IDLE:
+                if (s_idle && streaming) {
+                    esp_rtl_sdr_stop(s_sdr, 1000);
+                    atv_rx_stream_stopped();
+                    msglog_add(MSG_SYS, "RTL-SDR idle (stream stopped)");
+                } else if (!s_idle) {
+                    s_next_start_us = 0;
+                    try_start();
+                }
+                break;
             case CMD_DAB_SCAN:
                 if (!(streaming && s_running_app == RADIO_APP_DAB && s_dab_rx)) {
                     msglog_add(MSG_SYS, "DAB+ scan: start the DAB+ receiver first");
@@ -1007,6 +1217,8 @@ static void control_task(void *arg)
         }
         poll_metrics();
         dab_scan_step();
+        atv_control();
+        bench_control();
         if (s_save_due_us && esp_timer_get_time() > s_save_due_us) {
             s_save_due_us = 0;
             settings_save();
@@ -1037,6 +1249,9 @@ void radio_start(void)
     s_mode_dirty = true;
     dab_player_start();
     dab_sls_start();
+    atv_rx_init();
+    atv_rx_set_notify(atv_wake);
+    sdrp_init();
 
     xTaskCreatePinnedToCore(control_task, "radio_ctl", 8192, NULL, 8, NULL, 0);
     usb_info_start();
@@ -1195,6 +1410,12 @@ void radio_set_location(double lat, double lon, bool valid)
     portEXIT_CRITICAL(&s_lock);
     s_loc_dirty = true;
     schedule_save();
+}
+
+void radio_set_idle(bool idle)
+{
+    s_idle = idle;
+    post(CMD_IDLE);
 }
 
 void radio_reset_usb_guard(void)

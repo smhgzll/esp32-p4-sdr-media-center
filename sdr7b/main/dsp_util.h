@@ -27,6 +27,13 @@ typedef enum { WIN_HAMMING, WIN_BLACKMAN } win_t;
  * Free with free().
  */
 void *dsp_alloc(size_t bytes);
+/**
+ * Like dsp_alloc() for small, very hot state (touched for every sample):
+ * the CPU's tightly coupled memory if it fits, else main internal SRAM,
+ * else PSRAM. Never the low-power SRAM, which the ESP32-P4 heap also calls
+ * "internal" but which is an order of magnitude slower.
+ */
+void *dsp_alloc_fast(size_t bytes);
 
 /** Windowed-sinc low-pass, unity DC gain; cutoff_hz is the -6 dB point. */
 float *dsp_design_lpf(int ntaps, float cutoff_hz, float fs, win_t win);

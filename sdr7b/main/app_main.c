@@ -27,6 +27,7 @@
 #include "ui.h"
 #include "console.h"
 #include "sstv_rx.h"
+#include "bt_manager.h"
 
 static const char *TAG = "sdr7b";
 
@@ -69,6 +70,12 @@ void app_main(void)
 
     if (audio_out_start() != ESP_OK) {
         ESP_LOGE(TAG, "audio init failed - continuing without sound");
+    }
+
+    /* Bluetooth audio: only the manager task starts here; the C6 link comes up only if the user left Bluetooth
+     * on (early, while the internal heap is still in one piece) */
+    if (bt_manager_start() != ESP_OK) {
+        ESP_LOGE(TAG, "Bluetooth manager failed to start");
     }
 
     radio_start();

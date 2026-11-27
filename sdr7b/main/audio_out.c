@@ -11,6 +11,11 @@
  * clocks come from the same source with the same dividers, so the audio task
  * can feed one, the other or both with the same frames; whichever is written
  * paces the loop.
+ *
+ * Bluetooth (bt_audio_sink): its own queue, filled from the same converted
+ * frames in audio_out_push*, drained by the Bluetooth link's clock. The
+ * selection of outputs and the fallback while a Bluetooth device is away are
+ * decided by audio_route.c, every 10 ms in the audio task.
  */
 #include "audio_out.h"
 
@@ -29,6 +34,10 @@
 #include "bsp/esp-bsp.h"
 #include "dsp.h"
 #include "msglog.h"
+#include "bt_audio_sink.h"
+#include "bt_manager.h"
+#include "audio_eq.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "audio";
 
@@ -46,9 +55,20 @@ static volatile audio_out_tap_t s_tap;
 
 /* external DAC */
 static i2s_chan_handle_t s_ext;
-static volatile audio_route_t s_route = AUDIO_ROUTE_ONBOARD;
 static volatile bool s_ext_detected, s_ext_force;
-static audio_route_t s_active = AUDIO_ROUTE_ONBOARD;  /* audio task only */
+
+/* output set */
+static volatile uint8_t s_outputs = AUDIO_OUT_SPEAKER;      /* the user's choice */
+static volatile audio_fallback_t s_fallback = AUDIO_FB_WAIT;
+static volatile uint8_t s_act = AUDIO_OUT_SPEAKER;         /* what plays (audio task writes) */
+static volatile bool s_fb_active;
+static uint8_t s_hw_act = AUDIO_OUT_SPEAKER;               /* speaker/DAC state applied to the codec (audio task) */
+
+/* audio DSP: one instance for every source, run in the pushing task before the volume */
+static aeq_t s_eq;
+static aeq_settings_t s_eq_set;
+static SemaphoreHandle_t s_eq_mtx;
+static volatile bool s_eq_on;
 
 const char *audio_route_name(audio_route_t r)
 {
@@ -56,16 +76,38 @@ const char *audio_route_name(audio_route_t r)
     return (unsigned)r < 3 ? n[r] : "?";
 }
 
+static uint8_t route_to_mask(audio_route_t r)
+{
+    return r == AUDIO_ROUTE_EXT ? AUDIO_OUT_DAC : r == AUDIO_ROUTE_BOTH ? (AUDIO_OUT_SPEAKER | AUDIO_OUT_DAC)
+                                                                         : AUDIO_OUT_SPEAKER;
+}
+
+static audio_route_t mask_to_route(uint8_t m)
+{
+    const bool spk = m & AUDIO_OUT_SPEAKER, dac = m & AUDIO_OUT_DAC;
+    return spk && dac ? AUDIO_ROUTE_BOTH : dac ? AUDIO_ROUTE_EXT : AUDIO_ROUTE_ONBOARD;
+}
+
 static void prefs_load(void)
 {
     nvs_handle_t h;
     if (nvs_open("audio", NVS_READONLY, &h) == ESP_OK) {
         uint8_t v;
-        if (nvs_get_u8(h, "route", &v) == ESP_OK && v <= AUDIO_ROUTE_BOTH) {
-            s_route = (audio_route_t)v;
+        if (nvs_get_u8(h, "outs", &v) == ESP_OK && v && v <= AUDIO_OUT_ALL) {
+            s_outputs = v;
+        } else if (nvs_get_u8(h, "route", &v) == ESP_OK && v <= AUDIO_ROUTE_BOTH) {
+            s_outputs = route_to_mask((audio_route_t)v); /* settings from before Bluetooth */
+        }
+        if (nvs_get_u8(h, "fb", &v) == ESP_OK && v < AUDIO_FB_COUNT) {
+            s_fallback = (audio_fallback_t)v;
         }
         if (nvs_get_u8(h, "force", &v) == ESP_OK) {
             s_ext_force = v != 0;
+        }
+        aeq_settings_t eq;
+        size_t len = sizeof(eq);
+        if (nvs_get_blob(h, "eq", &eq, &len) == ESP_OK && len == sizeof(eq)) {
+            s_eq_set = eq;
         }
         nvs_close(h);
     }
@@ -75,7 +117,9 @@ static void prefs_save(void)
 {
     nvs_handle_t h;
     if (nvs_open("audio", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, "route", (uint8_t)s_route);
+        nvs_set_u8(h, "route", (uint8_t)mask_to_route(s_outputs)); /* older firmware reads this one */
+        nvs_set_u8(h, "outs", s_outputs);
+        nvs_set_u8(h, "fb", (uint8_t)s_fallback);
         nvs_set_u8(h, "force", s_ext_force ? 1 : 0);
         nvs_commit(h);
         nvs_close(h);
@@ -136,33 +180,53 @@ static void ext_sense_poll(void)
     }
 }
 
-static audio_route_t effective_route(void)
+static audio_route_out_t resolve(void)
 {
-    const bool ext = s_ext_detected || s_ext_force;
-    return ext ? s_route : AUDIO_ROUTE_ONBOARD;
+    const audio_route_in_t in = {
+        .selected = s_outputs,
+        .dac_present = s_ext_detected || s_ext_force,
+        .bt_enabled = bt_manager_enabled(),
+        .bt_streaming = bt_manager_streaming(),
+        .fallback = s_fallback,
+    };
+    return audio_route_resolve(&in);
 }
 
-static void apply_route(audio_route_t r)
+static void apply_outputs(void)
 {
-    if (r != AUDIO_ROUTE_ONBOARD && !ext_open()) {
-        r = AUDIO_ROUTE_ONBOARD;
+    const audio_route_out_t r = resolve();
+    uint8_t act = r.active;
+    if ((act & AUDIO_OUT_DAC) && !ext_open()) {
+        act &= (uint8_t)~AUDIO_OUT_DAC;
+        if (!act && !r.fallback) {
+            act = AUDIO_OUT_SPEAKER;
+        }
     }
-    if (r == s_active) {
-        return;
+    if (act != s_act || r.fallback != s_fb_active) {
+        char b[48];
+        audio_outputs_text(act, b, sizeof(b));
+        ESP_LOGI(TAG, "audio output: %s%s", b, r.fallback ? " (Bluetooth fallback)" : "");
+        if (r.fallback && !s_fb_active) {
+            msglog_add(MSG_SYS, "Bluetooth device away - audio: %s (%s)", b, audio_fallback_name(s_fallback));
+        }
+        s_fb_active = r.fallback;
+        s_act = act;
     }
-    /* the speaker amplifier is muted while only the PCM5102A plays */
-    esp_codec_dev_set_out_mute(s_spk, r == AUDIO_ROUTE_EXT);
-    ESP_LOGI(TAG, "audio output: %s", audio_route_name(r));
-    s_active = r;
+    const uint8_t hw = act & (AUDIO_OUT_SPEAKER | AUDIO_OUT_DAC);
+    if (hw != s_hw_act) {
+        /* the speaker amplifier is muted whenever the speaker is not an active output (DAC or Bluetooth only,
+         * or silence while a Bluetooth device is away) */
+        esp_codec_dev_set_out_mute(s_spk, !(hw & AUDIO_OUT_SPEAKER));
+        s_hw_act = hw;
+    }
 }
 
 /* speaker: mono mix; PCM5102A: true stereo */
 static void out_write(const int16_t *speaker, const int16_t *stereo, size_t bytes)
 {
-    if (s_active != AUDIO_ROUTE_EXT) {
-        esp_codec_dev_write(s_spk, (void *)speaker, (int)bytes);
-    }
-    if (s_active != AUDIO_ROUTE_ONBOARD && s_ext) {
+    /* the speaker codec is always written (its I2S clock paces this task); muted when not active */
+    esp_codec_dev_write(s_spk, (void *)speaker, (int)bytes);
+    if ((s_hw_act & AUDIO_OUT_DAC) && s_ext) {
         size_t w = 0;
         i2s_channel_write(s_ext, stereo, bytes, &w, pdMS_TO_TICKS(100));
     }
@@ -177,7 +241,15 @@ static void audio_task(void *arg)
 
     while (true) {
         ext_sense_poll();
-        apply_route(effective_route());
+        apply_outputs();
+        if (!(s_hw_act & (AUDIO_OUT_SPEAKER | AUDIO_OUT_DAC))) {
+            /* only Bluetooth (or silence): keep the I2S clock running, drop what the local ring still holds */
+            xStreamBufferReceive(s_ring, lr, sizeof(lr), 0);
+            memset(lr, 0, sizeof(lr));
+            out_write(lr, lr, sizeof(lr));
+            playing = false;
+            continue;
+        }
         size_t avail = xStreamBufferBytesAvailable(s_ring) / FRAME_BYTES;
         if (!playing && avail < PREFILL_FRAMES) {
             memset(lr, 0, sizeof(lr));
@@ -205,7 +277,12 @@ static void audio_task(void *arg)
 
 esp_err_t audio_out_start(void)
 {
+    aeq_default(&s_eq_set);
+    aeq_init(&s_eq, DSP_AUDIO_RATE);
+    s_eq_mtx = xSemaphoreCreateMutex();
     prefs_load();
+    aeq_set(&s_eq, &s_eq_set);
+    s_eq_on = s_eq_set.enabled;
     const gpio_config_t sense = {
         .pin_bit_mask = 1ULL << AUDIO_EXT_SENSE_IO,
         .mode = GPIO_MODE_INPUT,
@@ -214,8 +291,10 @@ esp_err_t audio_out_start(void)
     gpio_config(&sense);
     vTaskDelay(pdMS_TO_TICKS(5));
     s_ext_detected = gpio_get_level(AUDIO_EXT_SENSE_IO) != 0;
+    char outs[48];
+    audio_outputs_text(s_outputs, outs, sizeof(outs));
     ESP_LOGI(TAG, "PCM5102A %s, output choice: %s", s_ext_detected ? "detected" : (s_ext_force ? "forced" : "not found"),
-             audio_route_name(s_route));
+             outs);
     s_spk = bsp_audio_codec_speaker_init();
     if (!s_spk) {
         ESP_LOGE(TAG, "speaker codec init failed");
@@ -262,24 +341,89 @@ static void push_frames(const float *src, size_t frames, bool stereo)
     /* perceptual volume curve */
     const float v = (float)s_volume / 100.0f;
     const float g = v * v * 32767.0f;
+    const uint8_t act = s_act;
+    const bool local = (act & (AUDIO_OUT_SPEAKER | AUDIO_OUT_DAC)) != 0;
+    const bool bt = (act & AUDIO_OUT_BT) != 0;
+    if (!local && !bt) {
+        return;
+    }
+    bool local_drop = !local;
+    const bool eq = s_eq_on;
     int16_t tmp[512];
+    float f[256]; /* EQ block: 128 stereo frames or 128 mono samples */
     while (frames > 0) {
-        const size_t k = frames > 256 ? 256 : frames;
+        const size_t k = frames > (eq ? 128 : 256) ? (eq ? 128 : 256) : frames;
+        const float *in = src;
+        bool in_stereo = stereo;
+        if (eq) {
+            memcpy(f, src, (stereo ? 2 : 1) * k * sizeof(float));
+            if (stereo) {
+                aeq_process(&s_eq, f, (uint32_t)k);
+            } else {
+                aeq_process_mono(&s_eq, f, (uint32_t)k); /* one channel of filtering for mono sources */
+            }
+            in = f;
+        }
         for (size_t i = 0; i < k; i++) {
-            const float l = (stereo ? src[2 * i] : src[i]) * g;
-            const float r = (stereo ? src[2 * i + 1] : src[i]) * g;
+            const float l = (in_stereo ? in[2 * i] : in[i]) * g;
+            const float r = (in_stereo ? in[2 * i + 1] : in[i]) * g;
             tmp[2 * i] = (int16_t)(l > 32767.0f ? 32767.0f : l < -32768.0f ? -32768.0f : l);
             tmp[2 * i + 1] = (int16_t)(r > 32767.0f ? 32767.0f : r < -32768.0f ? -32768.0f : r);
         }
         const size_t bytes = k * FRAME_BYTES;
-        if (xStreamBufferSpacesAvailable(s_ring) < bytes) {
-            s_overflows++;
-            return; /* drop the rest of this block */
+        if (bt) {
+            if (s_mute) {
+                memset(tmp, 0, bytes); /* muted, but the Bluetooth stream keeps its pace */
+            }
+            bt_audio_sink_push(tmp, (uint32_t)k); /* own queue, never waits */
         }
-        xStreamBufferSend(s_ring, tmp, bytes, 0);
+        if (!local_drop) {
+            if (xStreamBufferSpacesAvailable(s_ring) < bytes) {
+                s_overflows++;
+                local_drop = true; /* drop the rest of this block for the speaker / DAC */
+            } else {
+                xStreamBufferSend(s_ring, tmp, bytes, 0);
+            }
+        }
         src += stereo ? 2 * k : k;
         frames -= k;
     }
+}
+
+void audio_out_eq_get(aeq_settings_t *out)
+{
+    if (s_eq_mtx) {
+        xSemaphoreTake(s_eq_mtx, portMAX_DELAY);
+    }
+    *out = s_eq_set;
+    if (s_eq_mtx) {
+        xSemaphoreGive(s_eq_mtx);
+    }
+}
+
+void audio_out_eq_set(const aeq_settings_t *s, bool save)
+{
+    if (!s_eq_mtx) {
+        return;
+    }
+    xSemaphoreTake(s_eq_mtx, portMAX_DELAY);
+    s_eq_set = *s;
+    aeq_set(&s_eq, &s_eq_set); /* the pushing task takes it over at its next block */
+    s_eq_on = s_eq_set.enabled;
+    xSemaphoreGive(s_eq_mtx);
+    if (save) {
+        nvs_handle_t h;
+        if (nvs_open("audio", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_set_blob(h, "eq", &s_eq_set, sizeof(s_eq_set));
+            nvs_commit(h);
+            nvs_close(h);
+        }
+    }
+}
+
+uint32_t audio_out_eq_limiter_events(void)
+{
+    return s_eq.lim_events;
 }
 
 void audio_out_push(const float *mono, size_t n)
@@ -330,20 +474,59 @@ void audio_out_set_mute(bool mute)
 
 void audio_out_set_route(audio_route_t r)
 {
-    if ((unsigned)r <= AUDIO_ROUTE_BOTH && r != s_route) {
-        s_route = r;
-        prefs_save();
+    if ((unsigned)r <= AUDIO_ROUTE_BOTH) {
+        audio_out_set_outputs((uint8_t)((s_outputs & AUDIO_OUT_BT) | route_to_mask(r)));
     }
 }
 
 audio_route_t audio_out_get_route(void)
 {
-    return s_route;
+    return mask_to_route(s_outputs);
 }
 
 audio_route_t audio_out_get_active_route(void)
 {
-    return effective_route();
+    return mask_to_route(s_act);
+}
+
+void audio_out_set_outputs(uint8_t mask)
+{
+    mask &= AUDIO_OUT_ALL;
+    if (!mask) {
+        mask = AUDIO_OUT_SPEAKER;
+    }
+    if (mask != s_outputs) {
+        s_outputs = mask;
+        prefs_save();
+    }
+}
+
+uint8_t audio_out_get_outputs(void)
+{
+    return s_outputs;
+}
+
+uint8_t audio_out_get_active_outputs(void)
+{
+    return s_act;
+}
+
+bool audio_out_fallback_active(void)
+{
+    return s_fb_active;
+}
+
+void audio_out_set_fallback(audio_fallback_t f)
+{
+    if ((unsigned)f < AUDIO_FB_COUNT && f != s_fallback) {
+        s_fallback = f;
+        prefs_save();
+    }
+}
+
+audio_fallback_t audio_out_get_fallback(void)
+{
+    return s_fallback;
 }
 
 bool audio_out_ext_detected(void)

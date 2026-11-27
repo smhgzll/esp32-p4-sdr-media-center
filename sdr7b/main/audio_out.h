@@ -2,7 +2,10 @@
 
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include "esp_err.h"
+#include "audio_route.h"
+#include "audio_eq.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,6 +58,34 @@ bool audio_out_ext_detected(void);
 void audio_out_set_ext_force(bool on);
 bool audio_out_get_ext_force(void);
 const char *audio_route_name(audio_route_t r);
+
+/*
+ * Output set (any combination of AUDIO_OUT_SPEAKER / _DAC / _BT, persisted) and what happens while a selected
+ * Bluetooth device is away (audio_route.h). The audio_route_t calls above set / report the speaker and PCM5102A
+ * part of the set and leave the Bluetooth bit alone.
+ *
+ * Every source (FM, DAB+, AM, NFM, SSB, ...) goes through audio_out_push*, so every source can play on Bluetooth:
+ * the samples are converted once (volume, int16 stereo) and copied into the independent Bluetooth queue
+ * (bt_audio_sink) without waiting - a slow Bluetooth link never holds up the speaker, the DAC or the radio.
+ */
+void audio_out_set_outputs(uint8_t mask);
+uint8_t audio_out_get_outputs(void);
+/** What plays right now (after availability and the fallback rule). */
+uint8_t audio_out_get_active_outputs(void);
+/** The fallback rule is in force (a selected Bluetooth device is away). */
+bool audio_out_fallback_active(void);
+void audio_out_set_fallback(audio_fallback_t f);
+audio_fallback_t audio_out_get_fallback(void);
+
+/*
+ * Audio DSP (audio_eq.h): 10-band EQ, preamp and limiter on every source, before the volume, for every output.
+ * set: takes effect at the next audio block; save = also store in NVS (call from a task with an internal stack,
+ * e.g. when a slider is released - not on every step).
+ */
+void audio_out_eq_get(aeq_settings_t *out);
+void audio_out_eq_set(const aeq_settings_t *s, bool save);
+/** Audio blocks in which the limiter reduced the level (since boot). */
+uint32_t audio_out_eq_limiter_events(void);
 
 /** Underrun / overflow counters for diagnostics. */
 void audio_out_get_stats(unsigned *underruns, unsigned *overflows);

@@ -14,6 +14,12 @@
 static msg_entry_t *s_ring;
 static uint32_t s_seq;
 static SemaphoreHandle_t s_mtx;
+static volatile bool s_mute;
+
+void msglog_mute(bool mute)
+{
+    s_mute = mute;
+}
 
 void msglog_init(void)
 {
@@ -54,7 +60,9 @@ void msglog_add(msg_src_t src, const char *fmt, ...)
     e->src = src;
     memcpy(e->text, text, sizeof(text));
     xSemaphoreGive(s_mtx);
-    printf("[%s] %s\n", msglog_src_name(src), text);
+    if (!s_mute) {
+        printf("[%s] %s\n", msglog_src_name(src), text);
+    }
 }
 
 size_t msglog_read_since(uint32_t after_seq, msg_entry_t *out, size_t max)

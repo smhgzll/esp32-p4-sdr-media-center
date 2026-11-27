@@ -19,4 +19,30 @@ menu "sdr7b receiver"
             The Waveshare BSP and most of its examples use 180 degrees.
             Turn off if the picture is upside down on your unit.
 
+menu "Bluetooth audio (ESP32-C6)"
+
+    config SDR7B_BT_EMBED_C6_IMAGE
+        bool "Carry the experimental ESP32-C6 firmware image (bt_c6/network_adapter_1.5.4.bin)"
+        default y
+        help
+            Links the C6 image built from esp32-p4-c6-le-audio 0.2.1 (c6_firmware, RESULT: PASS) into the
+            app (1.2 MB). It is installed only on an explicit request after the compatibility and recovery
+            checks pass (Settings > BLUETOOTH > C6 FIRMWARE, or 'bt firmware'). Never at start-up.
+
+    config SDR7B_BT_STREAM_CORE
+        int "Core of the Bluetooth audio encoder threads (LC3 / SBC)"
+        range 0 1
+        default 0
+        help
+            Core 1 runs the SDR DSP task; the encoders run on core 0 next to the USB tasks.
+
+    config SDR7B_BT_STREAM_PRIO
+        int "Priority of the Bluetooth audio encoder threads"
+        range 5 22
+        default 17
+        help
+            Below the RTL-SDR USB tasks (18..20), above the speaker task (15) and LVGL.
+
+endmenu
+
 endmenu

@@ -29,6 +29,8 @@ typedef enum {
     RADIO_APP_AIS,          /* 161.975 + 162.025 MHz */
     RADIO_APP_ISM,          /* 433.92 MHz band monitor */
     RADIO_APP_DAB,          /* DAB+ (Band III, 2.048 MS/s) */
+    RADIO_APP_ATV,          /* analog TV (picture at 2.4 MS/s, or TV sound) */
+    RADIO_APP_BENCH,        /* sample-rate benchmark (sdr_perf.c) */
     RADIO_APP_COUNT
 } radio_app_t;
 
@@ -87,6 +89,8 @@ void radio_set_deemph(int tau_us);
 void radio_set_bias_tee(bool on);
 void radio_set_brightness(int percent);
 void radio_set_location(double lat, double lon, bool valid);
+/** Stop streaming and keep the dongle idle (e.g. before flashing / unplugging). */
+void radio_set_idle(bool idle);
 /** Clear the driver USB fault guard (takes effect on next boot). */
 void radio_reset_usb_guard(void);
 
@@ -118,6 +122,8 @@ typedef struct {
     uint8_t sample_min, sample_max;
 } radio_usb_stats_t;
 void radio_get_usb_stats(radio_usb_stats_t *out);
+/** IQ bytes the driver delivered since boot (wraps), including blocks the app had to drop. */
+uint32_t radio_rx_bytes(void);
 const char *radio_health_name(uint8_t health);
 
 /* ---- DAB+ ---- */

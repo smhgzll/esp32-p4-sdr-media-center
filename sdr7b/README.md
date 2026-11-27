@@ -7,10 +7,18 @@ This file is for people who want to change the code.
 
 | File | Role |
 | --- | --- |
-| `app_main.c` | start-up: NVS, display (BSP), audio, radio, SSTV, UI, console |
+| `app_main.c` | start-up: NVS, display (BSP), audio, Bluetooth manager, radio, SSTV, UI, console |
 | `radio.c` | owns the esp_rtl_sdr driver: start/retune/gain, IQ block pool, DSP task, apps (listen / ADS-B / AIS / ISM / DAB), DAB scan, settings in NVS |
 | `dsp.c`, `dsp_util.c` | NCO, decimating FIRs, WFM (+ stereo PLL), NFM, AM, SSB, spectrum FFT |
-| `audio_out.c` | stereo ring buffer, ES8311 speaker, optional PCM5102A on a second I2S, output routing |
+| `audio_out.c` | audio router: converts once, stereo ring for the ES8311 speaker and the optional PCM5102A (second I2S), copy into the Bluetooth queue; output set and fallback from `audio_route.c` |
+| `ui_theme.c` | colour themes: every UI colour (`ui_hex`, `ui_palette_main`, `RGB565` in ui.c / ui_atv.c, a child LVGL theme for text) passes a 3x3 colour matrix once, so a theme costs nothing per frame (measured: no change in core 0 load); switching rebuilds the UI in place (`ui_rebuild`) |
+| `audio_eq.c`, `ui_eq.c` | audio DSP for every source before the volume: 10-band graphic EQ (RBJ peaking, band-interaction compensation), auto preamp, peak limiter; lock-free settings hand-over; EQ page |
+| `audio_route.c` | pure output-selection rules (speaker / PCM5102A / Bluetooth, fallback while a Bluetooth device is away) |
+| `bt_manager.c` | Bluetooth manager: one worker task for the C6 link, both audio hosts, scan / pair / connect / forget, auto-reconnect, modes (STANDARD / LE AUDIO / CLASSIC AUDIO), bond store in NVS (`bt_kvcache.c` RAM cache), C6 firmware check / install, crash guard |
+| `bt_sm.c` | pure connection state machine, reconnect backoff, mode-change (HCI ownership) rules |
+| `bt_audio_sink.c`, `bt_sink_core.c`, `bt_pcm_ring.c`, `bt_asrc.c` | Bluetooth output: SPSC queue, prefill / underrun / stale-cut logic, drift-correcting windowed-sinc resampler, worker that feeds LC3 / SBC |
+| `bt_firmware.c`, `bt_fwcheck.c` | ESP32-C6 firmware: version over RPC, HCI capability probe, carried image check (SHA-256), install rules, `bt c6 reset` for UART recovery |
+| `bt_console.c`, `ui_bt.c` | `bt` / `out` console commands; Bluetooth and C6 firmware pages, tab-bar indicator |
 | `ui.c` | LVGL 9 user interface (all tabs) |
 | `console.c` | serial commands |
 | `rds.c`, `aprs.c`, `pocsag.c`, `acars.c` | decoders on the radio audio / FM multiplex |
@@ -19,18 +27,45 @@ This file is for people who want to change the code.
 | `dabplus.c`, `dab_player.c` | DAB+ superframes, RS, PAD/DLS; FAAD2 decoding to 48 kHz stereo |
 | `dab_mot.c`, `dab_sls.c` | MOT slideshow reassembly; JPEG (hardware decoder) / PNG decoding |
 | `sstv.c`, `sstv_rx.c` | SSTV decoder; microphone / radio input and microSD saving |
+| `atv.c`, `atv_sync.c`, `atv_channels.c` | analog TV decoder (portable C): AM demodulation, sync slicer, line PLL, vertical sync, frame rendering; standards and channel plans |
+| `atv_rx.c` | analog TV on the board: settings / stored channels (NVS), scan, AFC, gain, frame triple buffer, snapshots, IQ capture |
+| `ui_atv.c`, `ui_priv.h` | TV tab and fullscreen view; helpers shared with `ui.c` |
+| `sdr_perf.c`, `ui_perf.c` | sample-rate benchmark (runs as `RADIO_APP_BENCH`), per-dongle profiles in NVS, STANDARD / PERFORMANCE / MANUAL modes, adaptive fallback for TV, per-core CPU load (idle hooks); the SDR PERFORMANCE page |
+| `sdcard.c` | microSD mount shared by SSTV and TV |
 | `usb_info.c` | read-only USB descriptor inventory (second USB host client) |
 | `msglog.c` | message log shown on the MESSAGES tab |
 
+Components (`components/`): `faad2`; Bluetooth from
+[esp32-p4-c6-le-audio](https://github.com/ernimen7/esp32-p4-c6-le-audio) 0.2.1 - `p4_le_audio` (with liblc3
+v1.1.3), `p4_bt_classic` (with three `br_ll` sources) and the patched `espressif__esp_hosted` 1.4.0. Every change
+sdr7b made to them is listed in their `PATCHES*.md`. `bt_c6/` holds the experimental C6 image and how it was
+built. Design, safety rules and the hardware test plan: [docs/BLUETOOTH.md](docs/BLUETOOTH.md).
+
 ## Tasks and memory
 
-- **Core 0:** the USB driver, LVGL, audio and the AAC, slideshow and SSTV tasks.
-- **Core 1:** the DSP task, which runs the active receiver.
+- **Core 0:** the USB driver (its task is pinned there: `usb_task_core_id = 0`), LVGL,
+  audio and the AAC, slideshow and SSTV tasks.
+- **Core 1:** the DSP task, which runs the active receiver. With the USB task on core 1 the
+  TV decoder lost blocks; pinned to core 0, 0 drops at 2.4 MS/s.
+- **`MALLOC_CAP_INTERNAL` can return LP RAM** (0x5010xxxx), which costs ~200 cycles per load.
+  Hot buffers use `dsp_alloc_fast()` (TCM, then internal DMA-capable RAM, then PSRAM).
+  Decoder buffers that end up in PSRAM measured no slower (they stay in cache).
+- **Delivered samples:** `radio_rx_bytes()` counts what the driver delivered. The RTL2832U
+  drops samples silently when its FIFO overflows (seen at 3.0 MS/s), so `sdr_perf.c`
+  compares it with the programmed rate.
 - **Internal RAM is tight.** Large buffers live in PSRAM: `dsp_alloc()` puts anything over
-  2 KB there.
+  2 KB there. LVGL allocates from PSRAM (`lv_mem_psram.c`, `CONFIG_LV_USE_CUSTOM_MALLOC`). With the C library
+  malloc, the UI took ~116 KB of internal heap and left 3 KB at boot, and 8.6 KB while FM streamed. With PSRAM
+  it leaves 74 KB (FM) and 61 KB (TV, largest block 30 KB).
 - **USB:** bulk buffers are in PSRAM (`CONFIG_USB_HOST_DWC_DMA_CAP_MEMORY_IN_PSRAM`).
 - **JPEG engine:** the hardware JPEG engine is created at boot, while internal DMA memory is
   still free.
+- **Bluetooth:** nothing of esp_hosted runs until Bluetooth is switched on (patch 11); its tasks are pinned to
+  core 0 (patch 12), the LC3 / SBC encoders run on core 0 at priority 17 (below the USB tasks at 18..20), the
+  sink worker at 16. The manager's worker exists only once Bluetooth was switched on; its stack is in PSRAM and
+  it never writes flash (`bt_manager_service()` does, from the UI timer). The esp_hosted transport costs 10 KB of
+  internal heap (stacks in PSRAM, patch 13); the manager refuses to start it below 32 KB free / an 8 KB block. The microSD card shares the SDMMC controller
+  with the C6 (slot 0 / slot 1) and is mounted under esp_hosted's SDMMC lock.
 
 ## Build variants
 
@@ -53,4 +88,20 @@ cc -O2 -I stubs -I ../../main test_sstv.c ../../main/sstv.c ../../main/dsp_util.
 
 Tests: `test_dsp` (all demodulators, FM stereo), `test_rds`, `test_aprs`, `test_pocsag`,
 `test_acars`, `test_adsb`, `test_ais`, `test_ism`, `test_dabplus`, `test_dab_mot`,
-`test_sstv`. `test_dab_rx` needs a DAB IQ recording (CU8, 2.048 MS/s).
+`test_sstv`, `test_atv` (178 checks; 181 with a HackTV capture as argument), `test_bt_audio` (143 checks with the
+C6 image as argument: ring, resampler, sink against drifting clocks, routing, state machine, arbitration, C6 image
+and compatibility rules, bond cache - build line at the top of the file), `test_audio_eq` (67 checks: band gains
+measured with sines, curve vs. measurement, auto preamp, limiter ceiling, mono == stereo, live changes, extremes).
+`test_dab_rx` needs a DAB IQ recording (CU8, 2.048 MS/s). `atv_tool` makes test captures and
+replays recordings (`atv_tool decode cap.cu8 --notch <Hz> --notch2 <Hz>`).
+
+Analog TV tools (see [docs/ATV.md](docs/ATV.md)):
+- `atv_sim.c`: TV transmitter and RTL-SDR front-end model used by `test_atv`.
+- `atv_tool`: `gen` makes a test capture, `rtl` passes an external IQ file (for example
+  from HackTV) through the RTL-SDR model, `decode` decodes any CU8 recording to PGM frames.
+- `atv_dump.py`: fetches raw IQ from the board over the USB-UART (`atv dump`).
+
+```bash
+cc -O2 -I stubs -I ../../main test_atv.c atv_sim.c ../../main/atv.c ../../main/atv_sync.c \
+   ../../main/atv_channels.c ../../main/dsp_util.c -lm -o test_atv && ./test_atv [hacktv.cu8]
+```

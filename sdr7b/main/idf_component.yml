@@ -12,3 +12,8 @@ dependencies:
     git: https://github.com/hardcoreerik/esp-rtl-sdr.git
     # v0.9.4 tag
     version: 43474869e061a78c209091f9b3a65c498ae64fb4
+  # Bluetooth audio through the ESP32-C6: esp_hosted 1.4.0 comes from components/espressif__esp_hosted (the patched
+  # copy of esp32-p4-c6-le-audio plus sdr7b patches, see its PATCHES.md); esp_wifi_remote is needed for its channel
+  # registration even though this firmware does not use Wi-Fi.
+  espressif/esp_hosted: "1.4.0"
+  espressif/esp_wifi_remote: "0.8.5"

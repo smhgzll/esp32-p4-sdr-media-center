@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -44,6 +45,9 @@ void msglog_add(msg_src_t src, const char *fmt, ...) __attribute__((format(print
 size_t msglog_read_since(uint32_t after_seq, msg_entry_t *out, size_t max);
 
 const char *msglog_src_name(msg_src_t src);
+
+/** Stop echoing entries to the serial console (binary transfers). */
+void msglog_mute(bool mute);
 
 #ifdef __cplusplus
 }

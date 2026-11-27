@@ -7,11 +7,27 @@
 
 #define INTERNAL_MAX_OBJ 2048
 
+/* Main internal SRAM only: MALLOC_CAP_INTERNAL alone may also return the
+ * slow low-power SRAM on the ESP32-P4 (seen: ~200 cycles per load). */
+#define FAST_INTERNAL (MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT)
+
 void *dsp_alloc(size_t bytes)
 {
     void *p = NULL;
     if (bytes <= INTERNAL_MAX_OBJ) {
-        p = heap_caps_calloc(1, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        p = heap_caps_calloc(1, bytes, FAST_INTERNAL);
+    }
+    if (!p) {
+        p = heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    return p;
+}
+
+void *dsp_alloc_fast(size_t bytes)
+{
+    void *p = heap_caps_calloc(1, bytes, MALLOC_CAP_SPM | MALLOC_CAP_8BIT);
+    if (!p && bytes <= 8192) {
+        p = heap_caps_calloc(1, bytes, FAST_INTERNAL);
     }
     if (!p) {
         p = heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

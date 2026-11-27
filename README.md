@@ -2,10 +2,36 @@
 
 A standalone RTL-SDR receiver for the **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B**.
 Plug an RTL-SDR dongle into the board's USB-A port and you get FM radio with RDS, DAB+
-digital radio, SSTV pictures, aircraft and ship tracking and more, on a 7" touch screen.
+digital radio, analog TV, SSTV pictures, aircraft and ship tracking and more, on a 7" touch
+screen.
 No PC, phone or network needed.
 
 ![DAB+ with slideshow](gallery/dab-number1-fm-slideshow.jpg)
+
+## What's new
+
+- **Analog TV** (TV tab):
+  - PAL, SECAM and NTSC in monochrome, with a channel scan and stored channels.
+  - A canceller for interfering carriers inside the channel. On the board, UHF 48 locks at 25 frames/s.
+  - Details in [sdr7b/docs/ATV.md](sdr7b/docs/ATV.md).
+- **SDR PERFORMANCE** (Settings):
+  - A benchmark measures every sample rate from 0.96 to 3.2 MS/s, first with raw IQ and then with the TV decoder.
+    It also catches the RTL2832U silently dropping 20 % of the samples at 3.0 MS/s.
+  - STANDARD, PERFORMANCE and MANUAL modes, plus an adaptive fallback when the stream starts losing samples.
+- **Bluetooth audio** (experimental, Settings → BLUETOOTH AUDIO):
+  - Plays every source through the board's own ESP32-C6, with no extra hardware.
+  - Tested on the board with Soundcore R50i earbuds over Classic A2DP. The SBC quality adapts to the link.
+  - Needs experimental ESP32-C6 firmware, which you install yourself after safety checks
+    ([details](#bluetooth-headphones-and-speakers-experimental)).
+- **Equaliser:**
+  - 10 bands, presets, automatic preamp and a limiter.
+  - Applies to every source and every output (speaker, PCM5102A, Bluetooth).
+  - Open it with the **EQ** button next to the volume on RADIO and DAB+, or from the TV tab and Settings.
+- **Colour themes:** Blue, Warm, **Night** (little blue light), Red night and Amber. They are picked next to the
+  screen brightness and cost nothing per frame.
+- **Audio output:** speaker, PCM5102A and Bluetooth in any combination.
+- **More free memory:** LVGL now keeps its objects in PSRAM. Free internal RAM while FM plays went from
+  ~9 KB to ~70 KB, which keeps USB streaming and Bluetooth stable.
 
 ## Features
 
@@ -13,21 +39,27 @@ No PC, phone or network needed.
 | --- | --- |
 | **RADIO** | Live spectrum and waterfall (960 kHz wide). Tap to tune, drag to fine-tune. WFM (with **FM stereo** and **RDS**), NFM, AM, USB, LSB. Keypad, band presets, volume, gain, squelch. |
 | **DAB+** | Band III scan, station list with programme type and bitrate. Plays HE-AAC v2. Shows **slideshow** (cover art / logos), scrolling text (DLS), ensemble, country, broadcast time and signal quality. |
+| **TV** | **Analog TV** (PAL B/G, I, D/K, SECAM, NTSC; monochrome). Live picture with sync recovery and interlace, fullscreen, signal-based channel scan with stored and named channels, TV sound (one at a time), snapshots. Details in [sdr7b/docs/ATV.md](sdr7b/docs/ATV.md). |
 | **AIRCRAFT** | ADS-B (1090 MHz) table and radar view, with distance if you set your location. |
 | **SHIPS** | AIS (161.975 / 162.025 MHz) vessel list. |
 | **MESSAGES** | Decoded RDS, APRS, POCSAG, ACARS and system messages, with filters. |
 | **433** | 433.92 MHz ISM monitor (remotes, weather sensors). |
 | **SSTV** | Slow-scan TV pictures from the **on-board microphones** or from the radio audio (e.g. ISS on 145.800 MHz). Automatic mode detection (VIS), slant correction, saves to microSD. |
-| **SETTINGS** | Brightness, **audio output (speaker / PCM5102A / both)**, frequency correction, FM de-emphasis, bias-T, your location, USB device info (incl. declared power draw), system status. |
+| **SETTINGS** | Brightness, **colour themes** (Blue, Warm, Night with little blue light, Red night, Amber), **audio output (speaker / PCM5102A / Bluetooth, any combination)**, **10-band equaliser** for every source, **Bluetooth audio** (experimental), frequency correction, FM de-emphasis, bias-T, your location, USB device info (incl. declared power draw), system status. |
 
 More:
 
 - **External DAC:** optional PCM5102A I2S DAC for real stereo line/headphone output, next to
   the built-in speaker. See [Connecting a PCM5102A DAC](#connecting-a-pcm5102a-dac).
+- **Bluetooth audio (experimental, not yet verified on the board):** LE Audio earbuds and
+  Bluetooth Classic (A2DP) headphones and speakers through the board's own ESP32-C6, for every
+  radio mode. It needs experimental ESP32-C6 firmware, which the firmware carries but installs
+  only on your request after safety checks. See
+  [Bluetooth headphones and speakers](#bluetooth-headphones-and-speakers-experimental).
 - **SSTV modes:** Martin M1/M2, Scottie S1/S2/DX, Robot 36/72, PD 50/90/120/160/180/240/290.
 - **Settings are saved** across power cycles. The volume always starts at 5 %.
 - **Serial console** to control everything from a PC.
-- Only one dongle, so one task at a time: starting DAB+, ADS-B, AIS or 433 takes over the
+- Only one dongle, so one task at a time: starting DAB+, TV, ADS-B, AIS or 433 takes over the
   tuner, and **STOP** returns to the radio.
 
 ## Gallery
@@ -38,9 +70,15 @@ More:
 | DAB+ station list | DAB+ slideshow and station info |
 | ![Settings](gallery/settings-usb-audio-output.jpg) | ![PCM5102A wired up](gallery/dab-with-pcm5102a-wiring.jpg) |
 | Settings: audio output, USB devices | Running with a PCM5102A DAC |
+| ![Analog TV](gallery/tv-analog-pal-ch48.jpg) | ![Colour themes](gallery/themes-blue-night-red-amber.jpg) |
+| Analog TV, PAL UHF 48 (Warm theme) | Colour themes: Blue, Night, Red night, Amber |
+| ![Bluetooth audio](gallery/bluetooth-audio.jpg) | ![Equaliser](gallery/equaliser.jpg) |
+| Bluetooth audio (experimental C6 firmware 1.5.4) | 10-band equaliser, Loudness preset |
+| ![SDR performance](gallery/sdr-performance.jpg) | ![Settings](gallery/settings-theme-eq-bluetooth.jpg) |
+| SDR PERFORMANCE: sample-rate benchmark | Settings: theme, outputs, EQ, Bluetooth |
 
 Video: [FM spectrum and waterfall](gallery/fm-spectrum-waterfall.mp4). All pictures are in
-[`gallery/`](gallery/).
+[`gallery/`](gallery/). The new ones are screenshots taken on the board (console `shot`).
 
 ## What you need
 
@@ -150,8 +188,8 @@ If XSMT is left open, the DAC stays muted.
 it that a powered DAC is there. Any 3.3 V point on the module works if yours has no `A3V3`
 pin. Without this wire, type `dac force on` in the serial console once.
 
-**Select it** in **SETTINGS → Audio output**: *Speaker*, *PCM5102A* or *Both*. The DAC
-options are enabled only while the DAC is detected. If the DAC is unplugged, audio falls
+**Select it** in **SETTINGS → Audio output**: switch on *Speaker*, *PCM5102A* and/or
+*Bluetooth*, in any combination. The PCM5102A button is enabled only while the DAC is detected. If the DAC is unplugged, audio falls
 back to the speaker by itself. FM stereo and DAB+ stereo are played in stereo on the DAC; the
 speaker gets the mono mix.
 
@@ -170,8 +208,91 @@ signals stay at 3.3 V, which is fine.
   start on their own. If you missed the start, pick the mode and press **START**.
 - **SSTV from the radio:** press **ISS 145.800 FM** (or tune anywhere and press **RADIO**).
 - **DAB+:** press **SCAN** once to find the ensembles in your area, then tap a station.
+- **TV:** see [below](#tv).
 - **If the screen is upside down:** run `idf.py menuconfig` → *sdr7b receiver* →
   *Rotate display 180*.
+
+### TV
+
+Analog TV needs a transmitter that is still on air near you. Many countries have switched
+off. The scan only stores channels where it finds real TV line and field sync.
+
+1. Open the **TV** tab and press **SCAN**. Pick the bands, or *All bands* (about a minute).
+2. **CH ◀ / CH ▶** step through the channels found. **FREQ** tunes any frequency.
+   The list button shows stored channels; there you can **name** a channel.
+3. Tap the picture for **fullscreen**. Tap again for the control bar (**ASPECT**: 4:3 / fit /
+   stretch).
+4. **SND** switches to the TV sound and **PIC** back to the picture. One dongle cannot
+   receive both at once.
+5. Use the **gear** button for the standard (PAL B/G is the default), channel plan, sample
+   rate, noise reduction, sync and alignment options.
+
+What to expect:
+- **Black and white**, about 125 samples of real detail per line at 2.4 MS/s, 25 frames/s.
+  When the decoder is busy (strong interference), every other frame is drawn.
+- **Interference** (a steady carrier inside the channel makes diagonal stripes) is removed
+  automatically; the line under the controls says which frequency.
+- A good outdoor antenna helps a lot. The picture needs roughly 15 dB more signal than FM.
+- *NO SIGNAL* means no line sync. *SYNC LOST* means lines are locked but not the fields.
+
+### Sample rate (Settings → SDR PERFORMANCE)
+
+The RTL-SDR's sample rate is set in software only; nothing is overclocked in hardware.
+The page shows the live stream (requested / programmed / delivered rate, USB errors,
+dropped blocks, DSP and CPU load, free memory) and a **benchmark**:
+
+1. **RUN** tests every rate from 0.96 to 3.2 MS/s: first raw IQ (are all samples
+   delivered?), then with the TV decoder working on a generated picture (does the CPU keep
+   up?). About 3 minutes; the tuner returns to the previous app afterwards. **EXTENDED**
+   also runs the best rate for 90 s.
+2. Each rate is classed **stable**, **marginal**, **unstable** or **unsupported**. Results
+   are stored per dongle.
+3. **STD** uses the TV panel's rate (2.4 MS/s). **PERF** uses the highest verified rate if it
+   is higher. **MAN** uses the rate picked in the list (the list shows each rate's result).
+4. **Fallback** (on by default) steps the TV rate down if samples are lost or the CPU is
+   overloaded for 10 s, at most once every 30 s.
+
+Only analog TV changes its rate this way. DAB+, ADS-B and the radio keep the rates their
+decoders need. If a rate loses samples, the TV page says so in red.
+
+On the author's board (RTL-SDR Blog V3): every rate up to 3.2 MS/s delivers all samples
+**except 3.0 MS/s, where only 80 % arrive**. The TV decoder is stable up to 2.048 MS/s
+and marginal at 2.4 MS/s (see [sdr7b/docs/ATV.md](sdr7b/docs/ATV.md#hardware-results)).
+
+### Equaliser
+
+Tap **EQ** next to the volume on RADIO or DAB+, on the TV tab, or in **SETTINGS → Audio output**.
+- **Controls:** 10 bands (31 Hz – 16 kHz, ±12 dB), presets (Bass boost, Loudness, Speech, Small speaker, AM/NFM
+  less hiss…), automatic preamp, and a limiter so that a boost never clips. The curve on the page shows the
+  result.
+- **Where it applies:** to every source (FM, DAB+, AM, NFM, SSB) and on every output (speaker, PCM5102A,
+  Bluetooth).
+- **Cost:** about 3.4 % of a CPU core for stereo (measured on the board), half that for mono.
+- **Console:** `eq`, `eq preset 3`, `eq band 0 +6`, `eq off`.
+
+### Bluetooth headphones and speakers (experimental)
+
+**SETTINGS → BLUETOOTH AUDIO**:
+1. Switch Bluetooth on.
+2. Choose **LE AUDIO** (LE Audio earbuds) or **CLASSIC AUDIO** (A2DP headphones and speakers).
+3. Put your device in pairing mode, then tap **SCAN**, pick it and tap **CONNECT**.
+4. Turn on *Bluetooth* under *Audio output*.
+
+The list shows what each device offers, and nothing is paired without your choice. If the
+device goes away, audio goes silent and the board reconnects. It moves to the speaker only if
+you choose that.
+
+**Before it can work**, the ESP32-C6 needs the experimental firmware from
+[esp32-p4-c6-le-audio](https://github.com/ernimen7/esp32-p4-c6-le-audio). The stock C6 firmware
+has neither LE Audio nor Classic Bluetooth.
+- The firmware carries that image. **C6 FIRMWARE → CHECK COMPATIBILITY** unlocks
+  **INSTALL** only after the C6 answers and the image verifies.
+- You must also confirm a UART backup of the original C6 flash. This needs a 3.3 V USB-UART
+  adapter on the H4 socket.
+
+Classic A2DP is software Bluetooth on a BLE radio: expect some devices not to work. The
+procedure, the backup and restore steps and the limits are in
+[sdr7b/docs/BLUETOOTH.md](sdr7b/docs/BLUETOOTH.md).
 
 ### Serial console
 
@@ -187,11 +308,23 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
 | `step 12500` | tuning step (Hz) |
 | `ppm 2` | frequency correction |
 | `bias on` / `bias off` | bias-T: puts 4.5 V on the antenna cable, active antennas only |
-| `app listen\|adsb\|ais\|ism\|dab` | give the tuner to a decoder |
+| `app listen\|adsb\|ais\|ism\|dab\|atv` | give the tuner to a decoder |
 | `dab 12C`, `dabscan`, `dabls`, `dabplay <sid>` | DAB+ channel, scan, list, play |
+| `atv start`, `atv scan [vhf\|uhf\|<MHz> <MHz>]`, `atv ch 32`, `atv freq 559.25` | analog TV; `atv help` lists the rest |
+| `atv stats`, `atv debug on` | TV lock, timing, levels, fps |
+| `sdr benchmark [extended\|stop]`, `sdr stats` | sample-rate benchmark and results |
+| `sdr performance auto\|standard\|manual`, `sdr rate 2048000`, `sdr fallback on\|off`, `sdr profile reset` | TV sample-rate mode |
+| `idle on` / `idle off` | stop / restart the RTL-SDR stream (e.g. before flashing) |
 | `sstv off\|mic\|radio` | SSTV input |
-| `dac onboard\|ext\|both`, `dac force on\|off` | audio output |
+| `dac onboard\|ext\|both`, `dac force on\|off` | speaker / PCM5102A output |
+| `out speaker,dac,bt`, `out fallback wait\|mute\|speaker\|dac` | output set, and what plays while a Bluetooth device is away |
+| `bt on\|off`, `bt mode le-audio\|classic\|standard`, `bt scan`, `bt devices`, `bt connect <n>`, `bt disconnect`, `bt forget <n>` | Bluetooth audio; `bt help` lists the rest |
+| `bt stats`, `bt diag`, `bt firmware info\|check` | Bluetooth buffers, losses, latency; C6 firmware and checks |
+| `bt connect-addr AA:BB:CC:DD:EE:FF` | connect a Classic headset by its address when the scan does not find it |
+| `eq`, `eq on\|off`, `eq preset <n>`, `eq band <0-9> <dB>`, `eq preamp auto\|<dB>`, `eq bench` | equaliser |
 | `bri 60` | screen brightness % |
+| `tab radio\|dab\|tv\|...\|eq\|bt\|perf\|close`, `shot` | switch tab / open or close a page, screenshot (used for the gallery) |
+| `theme blue\|warm\|night\|red\|amber` | colour theme |
 | `usb` | connected USB devices |
 | `s` | full status |
 | `usbreset` | clear the driver's USB safe mode, then press RESET |
@@ -203,6 +336,21 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
 - **Tested with simulated signals:** ADS-B, AIS, APRS, POCSAG, ACARS, 433 MHz and SSTV.
   Real-world tuning may still be needed. Reports are welcome.
 - **The rev1 image** is built but has not been tested on a rev1 board.
+- **Analog TV:** received on the board from real transmitters (UHF 48 and 23, PAL B/G): full
+  lock, 25 frames/s decoded, interference cancelled. The TV decoder uses most of a CPU core
+  at 2.4 MS/s, so higher sample rates (more detail) do not keep up.
+  Monochrome only, and the picture and the TV sound cannot be received at the same time
+  (see [sdr7b/docs/ATV.md](sdr7b/docs/ATV.md)).
+- **Bluetooth audio (experimental):** tested on a PC (143 checks) and on the board:
+  - **The test setup:** the experimental C6 firmware 1.5.4, installed from the board, and a pair of Soundcore
+    R50i earbuds over Classic A2DP.
+  - **What works:** FM stereo plays with 0 packets lost (SBC 44.1 kHz, bitpool up to 34, about 180 ms
+    latency), the earbuds reconnect automatically, and the bitpool adapts to the link.
+  - **Known limits:**
+    - The inquiry did not find the R50i; connecting by address worked.
+    - After the board restarts, the earbuds may not accept a reconnect until they are taken out of the case
+      again.
+    - LE Audio has not been tried with a device.
 - **Not supported:** old DAB (MP2) stations; only DAB+ is decoded.
 - **One task at a time:** with one dongle, only one band can be received.
 - **Power and hot-plugging:** plugging the dongle in while the board runs from a weak USB port
@@ -213,8 +361,9 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
 ## Project layout
 
 ```
-sdr7b/      firmware (ESP-IDF project): sources in main/, FAAD2 in components/,
-            host tests in tests/host/. See sdr7b/README.md for developer notes.
+sdr7b/      firmware (ESP-IDF project): sources in main/, FAAD2 and the Bluetooth stacks in
+            components/, the experimental C6 image in bt_c6/, host tests in tests/host/.
+            See sdr7b/README.md for developer notes.
 release/    ready-to-flash images
 gallery/    photos and video
 ```
@@ -231,12 +380,26 @@ This project stands on the work of others. Thank you!
   and the inspiration for this port.
 - **[FAAD2](https://github.com/knik0/faad2)**: AAC / HE-AAC v2 decoder used for DAB+
   (GPL-2.0-or-later). The source is in `sdr7b/components/faad2`.
+- **[esp32-p4-c6-le-audio](https://github.com/ernimen7/esp32-p4-c6-le-audio)** by Ernest
+  Domaradzki (visual_form): the LE Audio and Bluetooth Classic hosts, the patched esp_hosted
+  host and the experimental ESP32-C6 firmware used for Bluetooth audio (MIT). Copies with
+  sdr7b's changes listed are in `sdr7b/components/` (`PATCHES*.md`) and `sdr7b/bt_c6/`.
+- **[esp-hosted-mcu](https://github.com/espressif/esp-hosted-mcu)** (Espressif, Apache-2.0)
+  and **[liblc3](https://github.com/google/liblc3)** v1.1.3 (Google, Apache-2.0).
 - **[LVGL](https://lvgl.io)**: graphics library (MIT).
 - **[Waveshare](https://www.waveshare.com)**: the board and its
   [BSP](https://components.espressif.com/components/waveshare/esp32_p4_wifi6_touch_lcd_7b)
   (Apache-2.0) and [examples](https://github.com/waveshareteam/ESP32-P4-WIFI6-Touch-LCD-7B).
 - **[Espressif](https://github.com/espressif)**: ESP-IDF, esp-dsp, esp_codec_dev,
   esp_lvgl_adapter and the display/touch drivers (Apache-2.0); libpng and zlib packages.
+- **Analog TV references:** studied for algorithms only, no code copied (details and
+  licences in [sdr7b/docs/ATV.md](sdr7b/docs/ATV.md#references-and-licences)):
+  [SDRangel](https://github.com/f4exb/sdrangel) ATV demodulator by F4EXB (GPL-3.0),
+  [TVSharper](https://github.com/linuxuser2064/TVSharper),
+  [RTL-TV](https://github.com/SarahRoseLives/rtltv),
+  [atv-receiver-analog](https://github.com/pe1itr/atv-receiver-analog) by PE1ITR.
+  [HackTV](https://codeberg.org/fsphil/hacktv) by fsphil (GPL-3.0) generated the independent
+  PAL test signals. It is not part of this repository.
 - **Standards the decoders follow:**
   - DAB/DAB+: ETSI EN 300 401, TS 102 563
   - MOT slideshow: EN 301 234, TS 101 499
@@ -247,6 +410,7 @@ This project stands on the work of others. Thank you!
   - ACARS: ARINC 618
   - APRS: AX.25 / APRS 1.0.1
   - SSTV mode timings: as documented by JL Barber, N7CXI
+  - Analog TV: ITU-R BT.470-6, BT.1700
 
 ## License
 

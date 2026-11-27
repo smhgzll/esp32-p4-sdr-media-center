@@ -1,12 +1,13 @@
 /*
  * 1024 x 600 touch UI for the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B.
  *
- *  [ RADIO | DAB+ | AIRCRAFT | SHIPS | MESSAGES | 433 | SSTV | SETTINGS ]   tab bar
+ *  [ RADIO | DAB+ | TV | AIRCRAFT | SHIPS | MESSAGES | 433 | SSTV | SETTINGS ]   tab bar
  *
  *  RADIO     frequency / RDS / status, spectrum + waterfall (tap = tune,
  *            drag = fine tune), mode, step, FREQ keypad, band presets,
  *            VOL / GAIN / SQL
  *  DAB+      ensemble scan, station list, now playing, slideshow, DLS, volume
+ *  TV        analog TV picture (ui_atv.c)
  *  AIRCRAFT  ADS-B: aircraft table + radar plot
  *  SHIPS     AIS: vessel table
  *  MESSAGES  decoded RDS / APRS / POCSAG / ACARS / ... log with filters
@@ -22,8 +23,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <math.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "lvgl.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include "esp_heap_caps.h"
@@ -31,6 +35,7 @@
 #include "esp_log.h"
 #include "esp_chip_info.h"
 #include "bsp/display.h"
+#include "bsp/esp-bsp.h"
 
 #include "radio.h"
 #include "audio_out.h"
@@ -39,12 +44,11 @@
 #include "dab_sls.h"
 #include "usb_info.h"
 #include "sstv_rx.h"
+#include "ui_priv.h"
+#include "atv_rx.h"
 
 static const char *TAG = "ui";
 
-#define SCR_W       BSP_LCD_H_RES
-#define TABBAR_H    46
-#define PAGE_H      (BSP_LCD_V_RES - TABBAR_H)
 #define INFO_H      60
 #define SPEC_Y      INFO_H
 #define SPEC_H      168
@@ -60,13 +64,10 @@ static const char *TAG = "ui";
 #define MAX_VES     64
 #define LOG_CACHE   160
 
-enum { TAB_RADIO, TAB_DAB, TAB_ADSB, TAB_AIS, TAB_MSG, TAB_ISM, TAB_SSTV, TAB_SET, TAB_COUNT };
+enum { TAB_RADIO, TAB_DAB, TAB_TV, TAB_ADSB, TAB_AIS, TAB_MSG, TAB_ISM, TAB_SSTV, TAB_SET, TAB_COUNT };
 
-#define RGB565(r, g, b) (uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3))
-#define COL_TEXT    0xDDE6F0
-#define COL_DIM     0x8A97A8
-#define COL_ACCENT  0x7FE3FF
-#define COL_WARN    0xFFC857
+/* every pixel colour passes the colour theme (ui_theme.c) */
+#define RGB565(r, g, b) ui_tint565((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
 
 static lv_obj_t *s_tv;
 
@@ -184,11 +185,27 @@ static const band_t k_bands[] = {
 
 static void build_palettes(void)
 {
-    static const struct { float p; uint8_t r, g, b; } stops[] = {
+    typedef struct { float p; uint8_t r, g, b; } stop_t;
+    static const stop_t blue_stops[] = {
         {0.00f, 0, 0, 0},     {0.15f, 0, 0, 90},    {0.35f, 0, 70, 210},
         {0.55f, 0, 210, 210}, {0.72f, 230, 230, 0}, {0.87f, 255, 80, 0},
         {1.00f, 255, 255, 255},
     };
+    /* other themes: a palette without blue (black - red - orange - yellow - white), so that weak signals stay
+     * visible once the theme takes the blue out */
+    static const stop_t fire_stops[] = {
+        {0.00f, 0, 0, 0},       {0.15f, 60, 0, 0},     {0.35f, 150, 20, 0},
+        {0.55f, 220, 90, 0},    {0.72f, 255, 170, 0},  {0.87f, 255, 225, 90},
+        {1.00f, 255, 255, 255},
+    };
+    /* one-colour themes (Red night, Amber): brightness is all they show, so a grey ramp lifted at the low end */
+    static const stop_t grey_stops[] = {
+        {0.00f, 0, 0, 0},       {0.15f, 50, 50, 50},   {0.35f, 110, 110, 110},
+        {0.55f, 165, 165, 165}, {0.72f, 210, 210, 210}, {0.87f, 240, 240, 240},
+        {1.00f, 255, 255, 255},
+    };
+    const int th = ui_theme_get();
+    const stop_t *stops = th == 0 ? blue_stops : th >= 3 ? grey_stops : fire_stops;
     for (int i = 0; i < 256; i++) {
         const float t = i / 255.0f;
         int k = 0;
@@ -222,7 +239,7 @@ static uint32_t snap(uint32_t hz, uint32_t step)
     return (uint32_t)(((uint64_t)hz + step / 2) / step * step);
 }
 
-static void sync_cache(void *buf, size_t bytes)
+void sync_cache(void *buf, size_t bytes)
 {
     /* LVGL may hand canvases to the PPA (DMA) on this board: push CPU writes out. */
     esp_cache_msync(buf, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
@@ -238,31 +255,31 @@ static int step_index(uint32_t step)
     return -1;
 }
 
-static void set_text_if_changed(lv_obj_t *l, const char *txt)
+void set_text_if_changed(lv_obj_t *l, const char *txt)
 {
     if (strcmp(lv_label_get_text(l), txt) != 0) {
         lv_label_set_text(l, txt);
     }
 }
 
-static void sync_slider(lv_obj_t *sl, int v)
+void sync_slider(lv_obj_t *sl, int v)
 {
     if (sl && !lv_obj_has_state(sl, LV_STATE_PRESSED) && lv_slider_get_value(sl) != v) {
         lv_slider_set_value(sl, v, LV_ANIM_OFF);
     }
 }
 
-static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, int x, int y, const char *txt)
+lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, int x, int y, const char *txt)
 {
     lv_obj_t *l = lv_label_create(parent);
     lv_obj_set_style_text_font(l, font, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(COL_TEXT), 0);
+    lv_obj_set_style_text_color(l, ui_hex(COL_TEXT), 0);
     lv_label_set_text(l, txt);
     lv_obj_set_pos(l, x, y);
     return l;
 }
 
-static lv_obj_t *make_button(lv_obj_t *parent, int x, int y, int w, int h, const char *txt,
+lv_obj_t *make_button(lv_obj_t *parent, int x, int y, int w, int h, const char *txt,
                              lv_event_cb_t cb, void *user)
 {
     lv_obj_t *b = lv_button_create(parent);
@@ -277,7 +294,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, int x, int y, int w, int h, const
     return b;
 }
 
-static void button_set_text(lv_obj_t *btn, const char *txt)
+void button_set_text(lv_obj_t *btn, const char *txt)
 {
     lv_obj_t *l = lv_obj_get_child(btn, 0);
     if (l) {
@@ -285,7 +302,7 @@ static void button_set_text(lv_obj_t *btn, const char *txt)
     }
 }
 
-static lv_obj_t *make_slider(lv_obj_t *parent, int x, int y, int w, int min, int max, int val,
+lv_obj_t *make_slider(lv_obj_t *parent, int x, int y, int w, int min, int max, int val,
                              lv_event_cb_t cb)
 {
     lv_obj_t *s = lv_slider_create(parent);
@@ -298,7 +315,7 @@ static lv_obj_t *make_slider(lv_obj_t *parent, int x, int y, int w, int min, int
     return s;
 }
 
-static uint16_t *alloc_pixels(int w, int h)
+uint16_t *alloc_pixels(int w, int h)
 {
     uint16_t *b = heap_caps_aligned_calloc(128, 1, (size_t)w * h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     assert(b);
@@ -633,7 +650,7 @@ static void logview_create(logview_t *v, lv_obj_t *parent, int x, int y, int w, 
     lv_obj_set_width(v->label, w - 30);
     lv_label_set_long_mode(v->label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(v->label, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(v->label, lv_color_hex(COL_TEXT), 0);
+    lv_obj_set_style_text_color(v->label, ui_hex(COL_TEXT), 0);
     lv_label_set_text(v->label, "(no messages yet)");
 }
 
@@ -673,7 +690,7 @@ static void refresh_app_button(lv_obj_t *btn, lv_obj_t *status, radio_app_t app,
     char buf[200];
     const bool on = s_st.app == app;
     button_set_text(btn, on ? LV_SYMBOL_STOP "  STOP (back to radio)" : start_txt);
-    lv_obj_set_style_bg_color(btn, on ? lv_color_hex(0xC0392B) : lv_palette_main(LV_PALETTE_BLUE), 0);
+    lv_obj_set_style_bg_color(btn, on ? ui_hex(0xC0392B) : ui_palette_main(LV_PALETTE_BLUE), 0);
     if (!on) {
         snprintf(buf, sizeof(buf), "Stopped. Starting it retunes the dongle (radio audio stops).");
     } else if (s_st.status != RADIO_STREAMING) {
@@ -939,6 +956,21 @@ static void refresh_ism(void)
 
 static void vol_cb(lv_event_t *e);
 
+static void eq_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    ui_eq_open();
+}
+
+/* the equaliser button shown next to every volume control (RADIO, DAB+, Settings; TV in ui_atv.c) */
+lv_obj_t *eq_button(lv_obj_t *parent, int x, int y)
+{
+    lv_obj_t *b = make_button(parent, x, y, 58, 40, "EQ", eq_btn_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(b, 0), &lv_font_montserrat_16, 0);
+    lv_obj_set_style_pad_hor(b, 2, 0);
+    return b;
+}
+
 static void dab_service_cb(lv_event_t *e)
 {
     const uint32_t sid = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
@@ -1073,10 +1105,10 @@ static void refresh_dab(void)
             const dab_service_t *sv = &ens->services[i];
             lv_obj_t *b = lv_list_add_button(s_dab_list, LV_SYMBOL_AUDIO, sv->label[0] ? sv->label : "(no name)");
             lv_obj_add_event_cb(b, dab_service_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)sv->sid);
-            lv_obj_set_style_bg_color(b, lv_color_hex(0x1F4E79), LV_STATE_CHECKED);
+            lv_obj_set_style_bg_color(b, ui_hex(0x1F4E79), LV_STATE_CHECKED);
             lv_obj_t *sub = lv_label_create(b);
             lv_obj_set_style_text_font(sub, &lv_font_montserrat_14, 0);
-            lv_obj_set_style_text_color(sub, lv_color_hex(COL_DIM), 0);
+            lv_obj_set_style_text_color(sub, ui_hex(COL_DIM), 0);
             if (!sv->is_dabplus) {
                 lv_label_set_text(sub, "DAB (MP2) - not supported");
             } else if (sv->subch.bitrate) {
@@ -1132,7 +1164,7 @@ static void refresh_dab(void)
     const int snr = locked ? (int)lroundf(rx.ofdm.snr_db) : 0;
     lv_bar_set_value(s_dab_sig_bar, snr < 0 ? 0 : (snr > 20 ? 20 : snr), LV_ANIM_OFF);
     lv_obj_set_style_bg_color(s_dab_sig_bar,
-                              lv_color_hex(snr >= 12 ? 0x2ECC71 : snr >= 7 ? 0xF1C40F : 0xE74C3C),
+                              ui_hex(snr >= 12 ? 0x2ECC71 : snr >= 7 ? 0xF1C40F : 0xE74C3C),
                               LV_PART_INDICATOR);
     snprintf(buf, sizeof(buf), locked ? "SNR %.1f dB" : "no signal", rx.ofdm.snr_db);
     set_text_if_changed(s_dab_sig_lbl, buf);
@@ -1199,7 +1231,7 @@ static void build_dab_tab(lv_obj_t *p)
     s_dab_now = make_label(box, &lv_font_montserrat_48, 0, 0, "");
     lv_obj_set_width(s_dab_now, iw);
     lv_label_set_long_mode(s_dab_now, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_color(s_dab_now, lv_color_hex(COL_ACCENT), 0);
+    lv_obj_set_style_text_color(s_dab_now, ui_hex(COL_ACCENT), 0);
 
     /* slideshow frame 320 x 240 */
     lv_obj_t *frame = lv_obj_create(box);
@@ -1209,10 +1241,10 @@ static void build_dab_tab(lv_obj_t *p)
     lv_obj_set_style_border_width(frame, 0, 0);
     lv_obj_set_style_radius(frame, 6, 0);
     lv_obj_set_style_clip_corner(frame, true, 0);
-    lv_obj_set_style_bg_color(frame, lv_color_hex(0x101622), 0);
+    lv_obj_set_style_bg_color(frame, ui_hex(0x101622), 0);
     lv_obj_remove_flag(frame, LV_OBJ_FLAG_SCROLLABLE);
     s_dab_slide_ph = lv_label_create(frame);
-    lv_obj_set_style_text_color(s_dab_slide_ph, lv_color_hex(0x3A4658), 0);
+    lv_obj_set_style_text_color(s_dab_slide_ph, ui_hex(0x3A4658), 0);
     lv_obj_set_style_text_align(s_dab_slide_ph, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(s_dab_slide_ph, &lv_font_montserrat_20, 0);
     lv_label_set_text(s_dab_slide_ph, LV_SYMBOL_IMAGE "\nNo slideshow");
@@ -1222,21 +1254,26 @@ static void build_dab_tab(lv_obj_t *p)
     lv_image_set_inner_align(s_dab_slide, LV_IMAGE_ALIGN_CONTAIN);
     lv_obj_center(s_dab_slide);
     lv_obj_add_flag(s_dab_slide, LV_OBJ_FLAG_HIDDEN);
+    if (s_slide_cur >= 0 && s_slide_dsc[s_slide_cur].data) { /* rebuilt (theme change): the current slide again */
+        lv_image_set_src(s_dab_slide, &s_slide_dsc[s_slide_cur]);
+        lv_obj_remove_flag(s_dab_slide, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_dab_slide_ph, LV_OBJ_FLAG_HIDDEN);
+    }
 
     /* info column next to the slide */
     const int cx = 336, cw = iw - cx;
     s_dab_pty = make_label(box, &lv_font_montserrat_24, cx, 64, "");
     lv_obj_set_width(s_dab_pty, cw);
     lv_label_set_long_mode(s_dab_pty, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_color(s_dab_pty, lv_color_hex(COL_WARN), 0);
+    lv_obj_set_style_text_color(s_dab_pty, ui_hex(COL_WARN), 0);
     s_dab_detail = make_label(box, &lv_font_montserrat_16, cx, 102, "");
     lv_obj_set_width(s_dab_detail, cw);
     lv_label_set_long_mode(s_dab_detail, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_line_space(s_dab_detail, 6, 0);
     s_dab_clock = make_label(box, &lv_font_montserrat_24, cx, 196, "");
-    lv_obj_set_style_text_color(s_dab_clock, lv_color_hex(COL_ACCENT), 0);
+    lv_obj_set_style_text_color(s_dab_clock, ui_hex(COL_ACCENT), 0);
     lv_obj_t *sl = make_label(box, &lv_font_montserrat_14, cx, 240, "Signal");
-    lv_obj_set_style_text_color(sl, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(sl, ui_hex(COL_DIM), 0);
     s_dab_sig_bar = lv_bar_create(box);
     lv_obj_set_pos(s_dab_sig_bar, cx, 262);
     lv_obj_set_size(s_dab_sig_bar, 150, 14);
@@ -1247,14 +1284,15 @@ static void build_dab_tab(lv_obj_t *p)
     s_dab_dls = make_label(box, &lv_font_montserrat_20, 0, 314, "");
     lv_obj_set_size(s_dab_dls, iw, 78);
     lv_label_set_long_mode(s_dab_dls, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_color(s_dab_dls, lv_color_hex(COL_WARN), 0);
+    lv_obj_set_style_text_color(s_dab_dls, ui_hex(COL_WARN), 0);
 
     /* bottom: volume + reception details */
     const int by = bh - 20 - 4 - 50;
     s_dab_vol_lbl = make_label(box, &lv_font_montserrat_16, 0, by + 14, "VOL");
-    s_dab_vol_sl = make_slider(box, 76, by + 16, 220, 0, 100, audio_out_get_volume(), vol_cb);
+    s_dab_vol_sl = make_slider(box, 76, by + 16, 170, 0, 100, audio_out_get_volume(), vol_cb);
+    eq_button(box, 258, by + 2); /* equaliser next to the volume */
     s_dab_info = make_label(box, &lv_font_montserrat_14, cx, by + 6, "");
-    lv_obj_set_style_text_color(s_dab_info, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(s_dab_info, ui_hex(COL_DIM), 0);
     s_dab_list_sig = 1;
 }
 
@@ -1389,10 +1427,10 @@ static void build_sstv_tab(lv_obj_t *p)
     lv_obj_set_size(frame, 704, 528);
     lv_obj_set_style_pad_all(frame, 0, 0);
     lv_obj_set_style_border_width(frame, 0, 0);
-    lv_obj_set_style_bg_color(frame, lv_color_hex(0x101622), 0);
+    lv_obj_set_style_bg_color(frame, ui_hex(0x101622), 0);
     lv_obj_remove_flag(frame, LV_OBJ_FLAG_SCROLLABLE);
     s_sstv_ph = lv_label_create(frame);
-    lv_obj_set_style_text_color(s_sstv_ph, lv_color_hex(0x3A4658), 0);
+    lv_obj_set_style_text_color(s_sstv_ph, ui_hex(0x3A4658), 0);
     lv_obj_set_style_text_align(s_sstv_ph, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(s_sstv_ph, &lv_font_montserrat_24, 0);
     lv_label_set_text(s_sstv_ph, LV_SYMBOL_IMAGE "\nSSTV\n\nChoose MIC or RADIO.\nPictures start automatically (VIS).");
@@ -1402,6 +1440,11 @@ static void build_sstv_tab(lv_obj_t *p)
     lv_image_set_inner_align(s_sstv_img, LV_IMAGE_ALIGN_CONTAIN);
     lv_obj_center(s_sstv_img);
     lv_obj_add_flag(s_sstv_img, LV_OBJ_FLAG_HIDDEN);
+    if (s_sstv_dsc_cur >= 0 && s_sstv_dsc[s_sstv_dsc_cur].data) { /* rebuilt (theme change): the picture again */
+        lv_image_set_src(s_sstv_img, &s_sstv_dsc[s_sstv_dsc_cur]);
+        lv_obj_remove_flag(s_sstv_img, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_sstv_ph, LV_OBJ_FLAG_HIDDEN);
+    }
 
     const int x = 724, w = SCR_W - x - 8;
     static const char *src_map[] = {"OFF", LV_SYMBOL_AUDIO " MIC", "RADIO", ""};
@@ -1418,19 +1461,19 @@ static void build_sstv_tab(lv_obj_t *p)
     s_sstv_state = make_label(p, &lv_font_montserrat_20, x, 76, "Off");
     lv_obj_set_width(s_sstv_state, w);
     lv_label_set_long_mode(s_sstv_state, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_color(s_sstv_state, lv_color_hex(COL_ACCENT), 0);
+    lv_obj_set_style_text_color(s_sstv_state, ui_hex(COL_ACCENT), 0);
     s_sstv_bar = lv_bar_create(p);
     lv_obj_set_pos(s_sstv_bar, x, 106);
     lv_obj_set_size(s_sstv_bar, w, 12);
     lv_bar_set_range(s_sstv_bar, 0, 100);
 
     lv_obj_t *ll = make_label(p, &lv_font_montserrat_14, x, 130, "Level");
-    lv_obj_set_style_text_color(ll, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(ll, ui_hex(COL_DIM), 0);
     s_sstv_level = lv_bar_create(p);
     lv_obj_set_pos(s_sstv_level, x + 50, 132);
     lv_obj_set_size(s_sstv_level, w - 50, 12);
     lv_bar_set_range(s_sstv_level, 0, 70);
-    lv_obj_set_style_bg_color(s_sstv_level, lv_color_hex(0x2ECC71), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_sstv_level, ui_hex(0x2ECC71), LV_PART_INDICATOR);
 
     s_sstv_detail = make_label(p, &lv_font_montserrat_14, x, 156, "");
     lv_obj_set_width(s_sstv_detail, w);
@@ -1440,7 +1483,7 @@ static void build_sstv_tab(lv_obj_t *p)
     s_sstv_gain_sl = make_slider(p, x + 6, 300, w - 12, 0, 37, 30, sstv_gain_cb);
 
     lv_obj_t *ml = make_label(p, &lv_font_montserrat_14, x, 332, "Missed the start? Pick the mode:");
-    lv_obj_set_style_text_color(ml, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(ml, ui_hex(COL_DIM), 0);
     s_sstv_mode_dd = lv_dropdown_create(p);
     static char opts[SSTV_MODE_COUNT * 14];
     opts[0] = 0;
@@ -1458,7 +1501,7 @@ static void build_sstv_tab(lv_obj_t *p)
     make_button(p, x, 408, w, 44, LV_SYMBOL_STOP "  Finish picture now", sstv_stop_cb, NULL);
     make_button(p, x, 462, w, 44, "ISS 145.800 FM (radio)", sstv_iss_cb, NULL);
     lv_obj_t *hint = make_label(p, &lv_font_montserrat_14, x, 514, "MIC: play SSTV audio near the board.");
-    lv_obj_set_style_text_color(hint, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(hint, ui_hex(COL_DIM), 0);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1534,10 +1577,14 @@ static void refresh_usb(void)
 }
 
 static void refresh_route(void);
+static lv_obj_t *s_night_bm; /* Settings: colour theme dropdown */
 
 static void refresh_settings(void)
 {
     refresh_route();
+    if (s_night_bm && !lv_dropdown_is_open(s_night_bm) && lv_dropdown_get_selected(s_night_bm) != (uint32_t)ui_theme_get()) {
+        lv_dropdown_set_selected(s_night_bm, (uint32_t)ui_theme_get());
+    }
     char buf[900];
     snprintf(buf, sizeof(buf), "%d ppm", s_st.ppm);
     set_text_if_changed(s_ppm_lbl, buf);
@@ -1586,6 +1633,73 @@ static void refresh_settings(void)
 /* Timers                                                                   */
 /* ------------------------------------------------------------------------ */
 
+static volatile int s_req_tab = -1;   /* tab switch requested from another task */
+
+static volatile int s_req_page; /* 1 equaliser, 2 Bluetooth, 3 SDR performance, 4 close pages (console 'tab ...') */
+
+bool ui_show_tab(const char *name)
+{
+    static const char *pages[] = {"eq", "bt", "perf", "close"};
+    for (int i = 0; i < 4; i++) {
+        if (!strcasecmp(name, pages[i])) {
+            s_req_page = i + 1; /* done by the LVGL task (slow timer) */
+            return true;
+        }
+    }
+    static const char *n[TAB_COUNT] = {"radio", "dab", "tv", "aircraft", "ships", "messages", "433", "sstv", "settings"};
+    for (int i = 0; i < TAB_COUNT; i++) {
+        if (!strcasecmp(name, n[i])) {
+            s_req_tab = i; /* applied by the LVGL task (slow timer) */
+            return true;
+        }
+    }
+    return false;
+}
+
+static void tab_changed_cb(lv_event_t *e);
+
+static volatile int s_shot_req;          /* 1 screen, 2 top layer */
+static lv_draw_buf_t *volatile s_shot;
+
+void *ui_snapshot(bool top, uint32_t timeout_ms, int *w, int *h, int *stride)
+{
+    s_shot = NULL;
+    s_shot_req = top ? 2 : 1;
+    for (uint32_t t = 0; t < timeout_ms && s_shot_req; t += 20) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    lv_draw_buf_t *b = s_shot;
+    if (!b) {
+        return NULL;
+    }
+    *w = b->header.w;
+    *h = b->header.h;
+    *stride = b->header.stride;
+    return b;
+}
+
+void ui_snapshot_free(void *snap)
+{
+    if (snap) {
+        bsp_display_lock(-1);
+        lv_draw_buf_destroy((lv_draw_buf_t *)snap);
+        bsp_display_unlock();
+    }
+}
+
+static void take_shot(void)
+{
+    if (s_shot_req) {
+        s_shot = lv_snapshot_take(s_shot_req == 2 ? lv_layer_top() : lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+        s_shot_req = 0;
+    }
+}
+
+bool ui_tv_tab_active(void)
+{
+    return s_tv && lv_tabview_get_tab_active(s_tv) == TAB_TV;
+}
+
 static void fast_timer_cb(lv_timer_t *t)
 {
     (void)t;
@@ -1606,8 +1720,37 @@ static void slow_timer_cb(lv_timer_t *t)
     (void)t;
     static int tick;
     tick++;
+    take_shot();
+    if (s_req_tab >= 0) {
+        lv_tabview_set_active(s_tv, (uint32_t)s_req_tab, LV_ANIM_OFF);
+        s_req_tab = -1;
+        tab_changed_cb(NULL);
+    }
+    if (s_req_page) {
+        switch (s_req_page) {
+        case 1:
+            ui_eq_open();
+            break;
+        case 2:
+            ui_bt_open();
+            break;
+        case 3:
+            ui_perf_open();
+            break;
+        default: /* close every page (modal) */
+            for (int32_t i = (int32_t)lv_obj_get_child_count(lv_layer_top()) - 1; i >= 0; i--) {
+                lv_obj_t *c = lv_obj_get_child(lv_layer_top(), i);
+                if (lv_obj_has_flag(c, LV_OBJ_FLAG_USER_1)) {
+                    lv_obj_delete(c);
+                }
+            }
+            break;
+        }
+        s_req_page = 0;
+    }
     radio_get_snapshot(&s_st);
     log_pull();
+    ui_bt_indicator_refresh();
     switch (lv_tabview_get_tab_active(s_tv)) {
     case TAB_RADIO:
         refresh_radio();
@@ -1616,6 +1759,9 @@ static void slow_timer_cb(lv_timer_t *t)
         if (tick % 2 == 0) {
             refresh_dab();
         }
+        break;
+    case TAB_TV:
+        ui_atv_refresh();
         break;
     case TAB_ADSB:
         if (tick % 4 == 0) {
@@ -1658,6 +1804,7 @@ static void tab_changed_cb(lv_event_t *e)
     switch (lv_tabview_get_tab_active(s_tv)) {
     case TAB_RADIO: refresh_radio(); break;
     case TAB_DAB: refresh_dab(); break;
+    case TAB_TV: ui_atv_refresh(); break;
     case TAB_ADSB: refresh_adsb(); break;
     case TAB_AIS: refresh_ais(); break;
     case TAB_MSG: logview_render(&s_msg_view, true); break;
@@ -1807,9 +1954,11 @@ static void back_to_radio_cb(lv_event_t *e)
 
 /* ---- modal keypads ---- */
 
-static lv_obj_t *make_modal(const char *title)
+lv_obj_t *make_modal(const char *title)
 {
     lv_obj_t *modal = lv_obj_create(lv_layer_top());
+    lv_obj_add_flag(modal, LV_OBJ_FLAG_USER_1); /* marks a page for 'tab close' */
+    lv_obj_set_style_pad_all(modal, 0, 0); /* children are placed in screen coordinates (no theme padding) */
     lv_obj_set_size(modal, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(modal, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(modal, LV_OPA_80, 0);
@@ -1819,7 +1968,7 @@ static lv_obj_t *make_modal(const char *title)
     lv_obj_t *l = lv_label_create(modal);
     lv_label_set_text(l, title);
     lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(COL_TEXT), 0);
+    lv_obj_set_style_text_color(l, ui_hex(COL_TEXT), 0);
     lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 16);
     return modal;
 }
@@ -1965,6 +2114,12 @@ static void bias_cb(lv_event_t *e)
     radio_set_bias_tee(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+static void sdr_perf_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    ui_perf_open();
+}
+
 static void usbguard_cb(lv_event_t *e)
 {
     (void)e;
@@ -1978,7 +2133,9 @@ static void usbguard_cb(lv_event_t *e)
 
 static lv_obj_t *make_canvas(lv_obj_t *parent, uint16_t **buf, int x, int y, int w, int h, bool touch)
 {
-    *buf = alloc_pixels(w, h);
+    if (!*buf) { /* kept across ui_rebuild */
+        *buf = alloc_pixels(w, h);
+    }
     lv_obj_t *cv = lv_canvas_create(parent);
     lv_canvas_set_buffer(cv, *buf, w, h, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_pos(cv, x, y);
@@ -1995,19 +2152,19 @@ static void build_radio_tab(lv_obj_t *p)
 {
     /* info row */
     s_freq_lbl = make_label(p, &lv_font_montserrat_48, 12, 4, "---.---.---");
-    lv_obj_set_style_text_color(s_freq_lbl, lv_color_hex(COL_ACCENT), 0);
+    lv_obj_set_style_text_color(s_freq_lbl, ui_hex(COL_ACCENT), 0);
     make_label(p, &lv_font_montserrat_20, 340, 28, "MHz");
     s_mode_lbl = make_label(p, &lv_font_montserrat_24, 400, 20, "WFM");
-    lv_obj_set_style_text_color(s_mode_lbl, lv_color_hex(COL_WARN), 0);
+    lv_obj_set_style_text_color(s_mode_lbl, ui_hex(COL_WARN), 0);
     s_stereo_lbl = make_label(p, &lv_font_montserrat_14, 400, 2, "");
-    lv_obj_set_style_text_color(s_stereo_lbl, lv_color_hex(0x2ECC71), 0);
+    lv_obj_set_style_text_color(s_stereo_lbl, ui_hex(0x2ECC71), 0);
 
     s_smeter = lv_bar_create(p);
     lv_obj_set_pos(s_smeter, 480, 10);
     lv_obj_set_size(s_smeter, 220, 16);
     lv_bar_set_range(s_smeter, -100, 0);
     lv_bar_set_value(s_smeter, -100, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s_smeter, lv_color_hex(0x2BD96B), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_smeter, ui_hex(0x2BD96B), LV_PART_INDICATOR);
     s_smeter_lbl = make_label(p, &lv_font_montserrat_14, 480, 34, "");
 
     s_info1 = make_label(p, &lv_font_montserrat_16, 716, 2, "");
@@ -2018,15 +2175,15 @@ static void build_radio_tab(lv_obj_t *p)
         lv_obj_set_width(infos[i], 302);
         lv_label_set_long_mode(infos[i], i == 1 ? LV_LABEL_LONG_MODE_SCROLL_CIRCULAR : LV_LABEL_LONG_MODE_DOTS);
     }
-    lv_obj_set_style_text_color(s_info1, lv_color_hex(COL_WARN), 0);
-    lv_obj_set_style_text_color(s_info3, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(s_info1, ui_hex(COL_WARN), 0);
+    lv_obj_set_style_text_color(s_info3, ui_hex(COL_DIM), 0);
 
     /* spectrum + waterfall */
     s_spec_cv = make_canvas(p, &s_spec_buf, 0, SPEC_Y, SCR_W, SPEC_H, true);
     s_wf_cv = make_canvas(p, &s_wf_buf, 0, WF_Y, SCR_W, WF_H, true);
     for (int i = 0; i < MAX_TICKS; i++) {
         s_ticks[i] = make_label(p, &lv_font_montserrat_14, 0, 0, "");
-        lv_obj_set_style_text_color(s_ticks[i], lv_color_hex(0x9AA8BA), 0);
+        lv_obj_set_style_text_color(s_ticks[i], ui_hex(0x9AA8BA), 0);
         lv_obj_add_flag(s_ticks[i], LV_OBJ_FLAG_HIDDEN);
     }
 
@@ -2034,7 +2191,7 @@ static void build_radio_tab(lv_obj_t *p)
     s_banner = lv_obj_create(p);
     lv_obj_set_size(s_banner, 620, 110);
     lv_obj_set_pos(s_banner, (SCR_W - 620) / 2, WF_Y - 55);
-    lv_obj_set_style_bg_color(s_banner, lv_color_hex(0x1B2433), 0);
+    lv_obj_set_style_bg_color(s_banner, ui_hex(0x1B2433), 0);
     lv_obj_set_style_bg_opa(s_banner, LV_OPA_90, 0);
     lv_obj_remove_flag(s_banner, LV_OBJ_FLAG_SCROLLABLE);
     s_banner_lbl = make_label(s_banner, &lv_font_montserrat_20, 0, 0, "");
@@ -2087,7 +2244,8 @@ static void build_radio_tab(lv_obj_t *p)
     /* row 2 */
     const int r2 = CTRL_Y + 88;
     s_vol_lbl = make_label(p, &lv_font_montserrat_16, 10, r2 - 2, "VOL");
-    s_vol_sl = make_slider(p, 82, r2, 170, 0, 100, audio_out_get_volume(), vol_cb);
+    s_vol_sl = make_slider(p, 82, r2, 120, 0, 100, audio_out_get_volume(), vol_cb);
+    eq_button(p, 214, r2 - 14); /* equaliser next to the volume */
 
     s_gain_lbl = make_label(p, &lv_font_montserrat_16, 280, r2 - 2, "GAIN");
     s_gain_sl = make_slider(p, 390, r2, 200, 0, 27, 14, gain_cb);
@@ -2129,10 +2287,10 @@ static void build_adsb_tab(lv_obj_t *p)
     }
     s_radar_note = make_label(p, &lv_font_montserrat_14, 682, 66 + RADAR_SZ + 8, "");
     lv_obj_set_width(s_radar_note, RADAR_SZ);
-    lv_obj_set_style_text_color(s_radar_note, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(s_radar_note, ui_hex(COL_DIM), 0);
     lv_obj_t *tip = make_label(p, &lv_font_montserrat_14, 682, 66 + RADAR_SZ + 52,
                                "Antenna tip: a vertical wire of 6.9 cm\nis ideal for 1090 MHz.");
-    lv_obj_set_style_text_color(tip, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(tip, ui_hex(COL_DIM), 0);
 }
 
 static void build_ais_tab(lv_obj_t *p)
@@ -2160,7 +2318,7 @@ static void build_msg_tab(lv_obj_t *p)
     lv_obj_t *hint = make_label(p, &lv_font_montserrat_14, 10, 64,
                                 "RDS: any FM station    APRS: BAND > APRS 144.800    ACARS: BAND > ACARS 131.725 / 131.525"
                                 "    POCSAG: a pager channel in NFM");
-    lv_obj_set_style_text_color(hint, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(hint, ui_hex(COL_DIM), 0);
     logview_create(&s_msg_view, p, 6, 88, SCR_W - 12, PAGE_H - 94, 0xFFFFFFFFu);
 }
 
@@ -2170,49 +2328,84 @@ static void build_ism_tab(lv_obj_t *p)
     s_ism_status = make_label(p, &lv_font_montserrat_16, 404, 10, "");
     lv_obj_t *hint = make_label(p, &lv_font_montserrat_14, 404, 34,
                                 "Remotes, doorbells, weather sensors. Press a 433 MHz remote near the antenna.");
-    lv_obj_set_style_text_color(hint, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(hint, ui_hex(COL_DIM), 0);
     make_button(p, 876, 66, 140, 44, LV_SYMBOL_TRASH " CLEAR", log_clear_cb, &s_ism_view);
     logview_create(&s_ism_view, p, 6, 116, SCR_W - 12, PAGE_H - 122, 1u << MSG_ISM);
 }
 
+/* output set: three independent toggles (speaker, PCM5102A, Bluetooth), any combination */
 static void route_cb(lv_event_t *e)
 {
-    const uint32_t sel = lv_buttonmatrix_get_selected_button(lv_event_get_target(e));
-    if (sel <= AUDIO_ROUTE_BOTH) {
-        audio_out_set_route((audio_route_t)sel);
+    lv_obj_t *bm = lv_event_get_target(e);
+    uint8_t m = 0;
+    for (uint32_t i = 0; i < 3; i++) {
+        if (lv_buttonmatrix_has_button_ctrl(bm, i, LV_BUTTONMATRIX_CTRL_CHECKED)) {
+            m |= (uint8_t)(1u << i);
+        }
     }
+    if (!m) { /* at least one output stays chosen */
+        m = AUDIO_OUT_SPEAKER;
+        lv_buttonmatrix_set_button_ctrl(bm, 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+    }
+    audio_out_set_outputs(m);
 }
 
 static void refresh_route(void)
 {
     const bool ext = audio_out_ext_detected() || audio_out_get_ext_force();
-    for (uint32_t i = AUDIO_ROUTE_EXT; i <= AUDIO_ROUTE_BOTH; i++) {
-        if (ext) {
-            lv_buttonmatrix_clear_button_ctrl(s_route_bm, i, LV_BUTTONMATRIX_CTRL_DISABLED);
-        } else {
-            lv_buttonmatrix_set_button_ctrl(s_route_bm, i, LV_BUTTONMATRIX_CTRL_DISABLED);
+    if (ext) {
+        lv_buttonmatrix_clear_button_ctrl(s_route_bm, 1, LV_BUTTONMATRIX_CTRL_DISABLED);
+    } else {
+        lv_buttonmatrix_set_button_ctrl(s_route_bm, 1, LV_BUTTONMATRIX_CTRL_DISABLED);
+    }
+    const uint8_t want = audio_out_get_outputs();
+    for (uint32_t i = 0; i < 3; i++) {
+        const bool on = (want >> i) & 1;
+        if (on != lv_buttonmatrix_has_button_ctrl(s_route_bm, i, LV_BUTTONMATRIX_CTRL_CHECKED)) {
+            if (on) {
+                lv_buttonmatrix_set_button_ctrl(s_route_bm, i, LV_BUTTONMATRIX_CTRL_CHECKED);
+            } else {
+                lv_buttonmatrix_clear_button_ctrl(s_route_bm, i, LV_BUTTONMATRIX_CTRL_CHECKED);
+            }
         }
     }
-    const audio_route_t want = audio_out_get_route();
-    if (!lv_buttonmatrix_has_button_ctrl(s_route_bm, want, LV_BUTTONMATRIX_CTRL_CHECKED)) {
-        lv_buttonmatrix_set_button_ctrl(s_route_bm, want, LV_BUTTONMATRIX_CTRL_CHECKED);
-    }
-    char buf[96];
-    if (audio_out_ext_detected()) {
-        snprintf(buf, sizeof(buf), "PCM5102A connected - playing: %s", audio_route_name(audio_out_get_active_route()));
-    } else if (audio_out_get_ext_force()) {
-        snprintf(buf, sizeof(buf), "PCM5102A assumed (forced) - playing: %s",
-                 audio_route_name(audio_out_get_active_route()));
-    } else {
-        snprintf(buf, sizeof(buf), "PCM5102A not connected");
-    }
+    char act[48], buf[112];
+    audio_outputs_text(audio_out_get_active_outputs(), act, sizeof(act));
+    snprintf(buf, sizeof(buf), "playing: %s%s", act, audio_out_fallback_active() ? " (BT away)" : "");
     set_text_if_changed(s_route_lbl, buf);
+}
+
+static void bt_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    ui_bt_open();
+}
+
+static void theme_cb(lv_event_t *e)
+{
+    ui_theme_set((int)lv_dropdown_get_selected(lv_event_get_target(e)));
 }
 
 static void build_settings_tab(lv_obj_t *p)
 {
     int y = 14;
     make_label(p, &lv_font_montserrat_20, 16, y, "Screen brightness");
+    /* colour theme (Night = little blue light), next to the brightness */
+    static char theme_opts[96];
+    theme_opts[0] = '\0';
+    for (int i = 0; i < UI_THEME_COUNT; i++) {
+        strlcat(theme_opts, ui_theme_name(i), sizeof(theme_opts));
+        if (i + 1 < UI_THEME_COUNT) {
+            strlcat(theme_opts, "\n", sizeof(theme_opts));
+        }
+    }
+    s_night_bm = lv_dropdown_create(p);
+    lv_dropdown_set_options_static(s_night_bm, theme_opts);
+    lv_dropdown_set_selected(s_night_bm, (uint32_t)ui_theme_get());
+    lv_obj_set_pos(s_night_bm, 236, y - 8);
+    lv_obj_set_width(s_night_bm, 220);
+    lv_obj_set_style_text_font(s_night_bm, &lv_font_montserrat_16, 0);
+    lv_obj_add_event_cb(s_night_bm, theme_cb, LV_EVENT_VALUE_CHANGED, NULL);
     s_bri_sl = make_slider(p, 16, y + 36, 330, 5, 100, s_st.brightness, bri_cb);
     char b[16];
     snprintf(b, sizeof(b), "%d %%", s_st.brightness);
@@ -2221,20 +2414,27 @@ static void build_settings_tab(lv_obj_t *p)
     y += 76;
     make_label(p, &lv_font_montserrat_20, 16, y, "Audio output");
     s_route_lbl = make_label(p, &lv_font_montserrat_14, 160, y + 4, "");
-    lv_obj_set_width(s_route_lbl, 300);
+    lv_obj_set_size(s_route_lbl, 296, 18); /* one line: DOTS cuts it instead of wrapping over the buttons */
     lv_label_set_long_mode(s_route_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_color(s_route_lbl, lv_color_hex(COL_DIM), 0);
-    static const char *route_map[] = {LV_SYMBOL_VOLUME_MAX " Speaker", LV_SYMBOL_AUDIO " PCM5102A", "Both", ""};
+    lv_obj_set_style_text_color(s_route_lbl, ui_hex(COL_DIM), 0);
+    static const char *route_map[] = {LV_SYMBOL_VOLUME_MAX " Speaker", LV_SYMBOL_AUDIO " PCM5102A",
+                                      LV_SYMBOL_BLUETOOTH " Bluetooth", ""};
     s_route_bm = lv_buttonmatrix_create(p);
     lv_buttonmatrix_set_map(s_route_bm, route_map);
-    lv_buttonmatrix_set_button_ctrl_all(s_route_bm, LV_BUTTONMATRIX_CTRL_CHECKABLE);
-    lv_buttonmatrix_set_one_checked(s_route_bm, true);
-    lv_buttonmatrix_set_button_ctrl(s_route_bm, audio_out_get_route(), LV_BUTTONMATRIX_CTRL_CHECKED);
+    /* CLICK_TRIG: VALUE_CHANGED comes on release, after the button toggled (without it the event came on press,
+     * route_cb read the old state, and the next refresh put the old selection back) */
+    lv_buttonmatrix_set_button_ctrl_all(s_route_bm, LV_BUTTONMATRIX_CTRL_CHECKABLE | LV_BUTTONMATRIX_CTRL_CLICK_TRIG);
+    for (uint32_t i = 0; i < 3; i++) {
+        if ((audio_out_get_outputs() >> i) & 1) {
+            lv_buttonmatrix_set_button_ctrl(s_route_bm, i, LV_BUTTONMATRIX_CTRL_CHECKED);
+        }
+    }
     lv_obj_set_pos(s_route_bm, 16, y + 28);
-    lv_obj_set_size(s_route_bm, 430, 44);
+    lv_obj_set_size(s_route_bm, 340, 44);
     lv_obj_set_style_pad_all(s_route_bm, 3, 0);
     lv_obj_set_style_text_font(s_route_bm, &lv_font_montserrat_16, 0);
     lv_obj_add_event_cb(s_route_bm, route_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    make_button(p, 362, y + 28, 94, 44, "EQ", eq_btn_cb, NULL); /* audio DSP for every source */
 
     y += 80;
     make_label(p, &lv_font_montserrat_20, 16, y, "Frequency correction");
@@ -2259,7 +2459,7 @@ static void build_settings_tab(lv_obj_t *p)
     lv_obj_add_event_cb(s_bias_sw, bias_cb, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_t *bn = make_label(p, &lv_font_montserrat_14, 16, y + 32,
                               "Only for active antennas / LNAs: puts 4.5 V on the antenna cable.");
-    lv_obj_set_style_text_color(bn, lv_color_hex(COL_DIM), 0);
+    lv_obj_set_style_text_color(bn, ui_hex(COL_DIM), 0);
 
     y += 66;
     make_label(p, &lv_font_montserrat_20, 16, y, "My location (aircraft / ship distance)");
@@ -2267,7 +2467,13 @@ static void build_settings_tab(lv_obj_t *p)
     make_button(p, 200, y + 30, 100, 44, "SET", loc_btn_cb, NULL);
     make_button(p, 310, y + 30, 100, 44, "CLEAR", loc_clear_cb, NULL);
 
-    make_button(p, 16, PAGE_H - 58, 260, 46, "Reset USB safe-mode guard", usbguard_cb, NULL);
+    lv_obj_t *ub = make_button(p, 16, PAGE_H - 58, 132, 46, "Reset USB\nsafe-mode", usbguard_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(ub, 0), &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_align(lv_obj_get_child(ub, 0), LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *pb = make_button(p, 156, PAGE_H - 58, 170, 46, "SDR PERFORMANCE", sdr_perf_btn_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(pb, 0), &lv_font_montserrat_16, 0);
+    lv_obj_t *btb = make_button(p, 334, PAGE_H - 58, 122, 46, LV_SYMBOL_BLUETOOTH " AUDIO", bt_btn_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(btb, 0), &lv_font_montserrat_16, 0);
 
     /* right column: USB devices + system status (scrolls) */
     lv_obj_t *box = lv_obj_create(p);
@@ -2276,37 +2482,29 @@ static void build_settings_tab(lv_obj_t *p)
     lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(box, 8, 0);
     lv_obj_t *h1 = make_label(box, &lv_font_montserrat_20, 0, 0, LV_SYMBOL_USB "  USB devices");
-    lv_obj_set_style_text_color(h1, lv_color_hex(COL_ACCENT), 0);
+    lv_obj_set_style_text_color(h1, ui_hex(COL_ACCENT), 0);
     s_usb_lbl = make_label(box, &lv_font_montserrat_14, 0, 0, "");
     lv_obj_set_width(s_usb_lbl, SCR_W - 520);
     lv_label_set_long_mode(s_usb_lbl, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_t *h2 = make_label(box, &lv_font_montserrat_20, 0, 0, LV_SYMBOL_SETTINGS "  System");
-    lv_obj_set_style_text_color(h2, lv_color_hex(COL_ACCENT), 0);
+    lv_obj_set_style_text_color(h2, ui_hex(COL_ACCENT), 0);
     lv_obj_set_style_pad_top(h2, 10, 0);
     s_info_lbl = make_label(box, &lv_font_montserrat_14, 0, 0, "");
     lv_obj_set_width(s_info_lbl, SCR_W - 520);
     lv_label_set_long_mode(s_info_lbl, LV_LABEL_LONG_MODE_WRAP);
 }
 
-void ui_create(void)
+/* every tab, with the current colours - at start and again for a theme change */
+static void build_ui(void)
 {
     build_palettes();
     radio_get_snapshot(&s_st);
-    s_ac = heap_caps_calloc(MAX_AC, sizeof(adsb_aircraft_t), MALLOC_CAP_SPIRAM);
-    s_ves = heap_caps_calloc(MAX_VES, sizeof(ais_vessel_t), MALLOC_CAP_SPIRAM);
-    s_log = heap_caps_calloc(LOG_CACHE, sizeof(msg_entry_t), MALLOC_CAP_SPIRAM);
-    s_log_text = heap_caps_malloc(LOG_TEXT_MAX, MALLOC_CAP_SPIRAM);
-    s_dab_ens = heap_caps_calloc(1, sizeof(dab_ensemble_t), MALLOC_CAP_SPIRAM);
-    assert(s_ac && s_ves && s_log && s_log_text && s_dab_ens);
-
     lv_display_t *disp = lv_display_get_default();
-    lv_theme_t *th = lv_theme_default_init(disp, lv_palette_main(LV_PALETTE_BLUE),
-                                           lv_palette_main(LV_PALETTE_CYAN), true, &lv_font_montserrat_20);
-    lv_display_set_theme(disp, th);
+    ui_theme_init(disp);
 
     lv_obj_t *scr = lv_screen_active();
     lv_obj_clean(scr);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x0A0F18), 0);
+    lv_obj_set_style_bg_color(scr, ui_hex(0x0A0F18), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -2314,15 +2512,15 @@ void ui_create(void)
     lv_tabview_set_tab_bar_position(s_tv, LV_DIR_TOP);
     lv_tabview_set_tab_bar_size(s_tv, TABBAR_H);
     lv_obj_set_size(s_tv, SCR_W, BSP_LCD_V_RES);
-    lv_obj_set_style_bg_color(s_tv, lv_color_hex(0x0A0F18), 0);
+    lv_obj_set_style_bg_color(s_tv, ui_hex(0x0A0F18), 0);
     lv_obj_t *bar = lv_tabview_get_tab_bar(s_tv);
     lv_obj_set_style_text_font(bar, &lv_font_montserrat_16, 0);
-    lv_obj_set_style_bg_color(bar, lv_color_hex(0x111826), 0);
+    lv_obj_set_style_bg_color(bar, ui_hex(0x111826), 0);
     /* no swipe between tabs: horizontal drags belong to the spectrum */
     lv_obj_remove_flag(lv_tabview_get_content(s_tv), LV_OBJ_FLAG_SCROLLABLE);
 
     static const char *names[TAB_COUNT] = {
-        LV_SYMBOL_AUDIO " RADIO", LV_SYMBOL_AUDIO " DAB+", LV_SYMBOL_GPS " AIRCRAFT", LV_SYMBOL_GPS " SHIPS",
+        LV_SYMBOL_AUDIO " RADIO", LV_SYMBOL_AUDIO " DAB+", LV_SYMBOL_VIDEO " TV", LV_SYMBOL_GPS " AIRCRAFT", LV_SYMBOL_GPS " SHIPS",
         LV_SYMBOL_LIST " MESSAGES", LV_SYMBOL_WIFI " 433", LV_SYMBOL_IMAGE " SSTV", LV_SYMBOL_SETTINGS " SETTINGS",
     };
     lv_obj_t *pages[TAB_COUNT];
@@ -2333,6 +2531,7 @@ void ui_create(void)
     }
     build_radio_tab(pages[TAB_RADIO]);
     build_dab_tab(pages[TAB_DAB]);
+    ui_atv_build(pages[TAB_TV]);
     build_adsb_tab(pages[TAB_ADSB]);
     build_ais_tab(pages[TAB_AIS]);
     build_msg_tab(pages[TAB_MSG]);
@@ -2340,9 +2539,33 @@ void ui_create(void)
     build_sstv_tab(pages[TAB_SSTV]);
     build_settings_tab(pages[TAB_SET]);
     lv_obj_add_event_cb(s_tv, tab_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    refresh_radio();
+}
 
+void ui_create(void)
+{
+    s_ac = heap_caps_calloc(MAX_AC, sizeof(adsb_aircraft_t), MALLOC_CAP_SPIRAM);
+    s_ves = heap_caps_calloc(MAX_VES, sizeof(ais_vessel_t), MALLOC_CAP_SPIRAM);
+    s_log = heap_caps_calloc(LOG_CACHE, sizeof(msg_entry_t), MALLOC_CAP_SPIRAM);
+    s_log_text = heap_caps_malloc(LOG_TEXT_MAX, MALLOC_CAP_SPIRAM);
+    s_dab_ens = heap_caps_calloc(1, sizeof(dab_ensemble_t), MALLOC_CAP_SPIRAM);
+    assert(s_ac && s_ves && s_log && s_log_text && s_dab_ens);
+
+    ui_theme_load();
+    build_ui();
+    ui_bt_indicator_create(lv_layer_top()); /* modals open above it */
     lv_timer_create(fast_timer_cb, 33, NULL);
     lv_timer_create(slow_timer_cb, 250, NULL);
-    refresh_radio();
     ESP_LOGI(TAG, "UI ready (%dx%d, %d tabs)", SCR_W, BSP_LCD_V_RES, TAB_COUNT);
+}
+
+/* colour theme changed: build every tab again with the new colours, on the same tab */
+void ui_rebuild(void)
+{
+    const uint32_t tab = s_tv ? lv_tabview_get_tab_active(s_tv) : 0;
+    build_ui();
+    lv_tabview_set_active(s_tv, tab, LV_ANIM_OFF);
+    tab_changed_cb(NULL);
+    ui_bt_indicator_refresh_force();
+    ESP_LOGI(TAG, "UI rebuilt (theme %s)", ui_theme_name(ui_theme_get()));
 }

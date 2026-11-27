@@ -21,6 +21,7 @@
 #include "dsp.h"
 #include "dsp_util.h"
 #include "msglog.h"
+#include "sdcard.h"
 
 static const char *TAG = "sstv_rx";
 
@@ -98,7 +99,7 @@ static void sd_init(void)
         return;
     }
     s_sd_tried = true;
-    if (bsp_sdcard_mount() != ESP_OK) {
+    if (!sdcard_mount()) {
         ESP_LOGI(TAG, "no microSD card - SSTV images are not saved");
         return;
     }
