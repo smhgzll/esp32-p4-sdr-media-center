@@ -8,9 +8,9 @@ No PC, phone or network needed.
 
 ![DAB+ with slideshow](gallery/dab-number1-fm-slideshow.jpg)
 
-## What's new
+## What's new in v0.3.0
 
-- **Media centre** (MEDIA tab, new, **partly tested on the board**: an Audio CD, MP3s from a data CD and web radio
+- **Media centre** (new MEDIA tab, **partly tested on the board**: an Audio CD, MP3s from a data CD and web radio
   play):
   - **Audio CD** from a USB CD/DVD drive: track list, CD-TEXT, gapless playback, shuffle, repeat, eject, read
     speed, de-emphasis. With Wi-Fi it also looks up the album and its cover on MusicBrainz / Cover Art Archive.
@@ -25,31 +25,37 @@ No PC, phone or network needed.
     AAC and FLAC.
   - **Player & queue** page: cover, level meters, spectrum or a spinning disc on the left, the queue on the right.
     Meters and spectrum come from the real audio and can use the whole width.
-  - The existing AirPlay and DLNA receivers are cards on the same tab ([sdr7b/docs/NETWORK.md](sdr7b/docs/NETWORK.md)).
   - What is not there yet (M4A, OGG/Opus, ripping, SMB, podcasts, video, photos, Bluetooth input) is listed in
     [sdr7b/docs/MEDIA.md](sdr7b/docs/MEDIA.md).
-- **Analog TV** (TV tab):
-  - PAL, SECAM and NTSC in monochrome, with a channel scan and stored channels.
-  - A canceller for interfering carriers inside the channel. On the board, UHF 48 locks at 25 frames/s.
-  - Details in [sdr7b/docs/ATV.md](sdr7b/docs/ATV.md).
-- **SDR PERFORMANCE** (Settings):
-  - A benchmark measures every sample rate from 0.96 to 3.2 MS/s, first with raw IQ and then with the TV decoder.
-    It also catches the RTL2832U silently dropping 20 % of the samples at 3.0 MS/s.
-  - STANDARD, PERFORMANCE and MANUAL modes, plus an adaptive fallback when the stream starts losing samples.
-- **Bluetooth audio** (experimental, Settings → BLUETOOTH AUDIO):
-  - Plays every source through the board's own ESP32-C6, with no extra hardware.
-  - Tested on the board with Soundcore R50i earbuds over Classic A2DP. The SBC quality adapts to the link.
-  - Needs experimental ESP32-C6 firmware, which you install yourself after safety checks
-    ([details](#bluetooth-headphones-and-speakers-experimental)).
-- **Equaliser:**
-  - 10 bands, presets, automatic preamp and a limiter.
-  - Applies to every source and every output (speaker, PCM5102A, Bluetooth).
-  - Open it with the **EQ** button next to the volume on RADIO and DAB+, or from the TV tab and Settings.
-- **Colour themes:** Blue, Warm, **Night** (little blue light), Red night and Amber. They are picked next to the
-  screen brightness and cost nothing per frame.
+- **Network** through the board's own ESP32-C6. It stays off until you switch it on in Settings → WI-FI
+  ([sdr7b/docs/NETWORK.md](sdr7b/docs/NETWORK.md)):
+  - **Wi-Fi:** scan, join from the touch keyboard, up to 6 remembered networks, clock from the internet.
+  - **Web remote control:** open `http://sdr7b.local/` in a browser on the same network to tune, pick DAB+
+    stations, change the outputs and the equaliser, and see the screen.
+  - **AirPlay:** an iPhone or iPad plays to **SDR7B** from any app, with title, artist, cover and volume.
+  - **DLNA renderer:** apps that "cast" to DLNA/UPnP (BubbleUPnP, VLC, foobar2000, Windows "Cast to device") play
+    MP3, AAC, FLAC and WAV on the board.
+  - **Favourites:** the **FAV** button on RADIO and DAB+ keeps stations in up to 6 lists and saves the song that is
+    playing.
+- **New look:** themes Graphite, Nord, Mocha, Tokyo Night, Night (little blue light) and Red night; one type scale;
+  Turkish and other Latin letters (ş ğ İ ı é ü ...) in titles and names.
+
+### v0.2.0
+
+- **Analog TV** (TV tab): PAL, SECAM and NTSC in monochrome, with a channel scan, stored channels and a canceller
+  for interfering carriers. On the board, UHF 48 locks at 25 frames/s. Details in
+  [sdr7b/docs/ATV.md](sdr7b/docs/ATV.md).
+- **SDR PERFORMANCE** (Settings): a benchmark of every sample rate from 0.96 to 3.2 MS/s; STANDARD, PERFORMANCE and
+  MANUAL modes, plus an adaptive fallback. It also catches the RTL2832U silently dropping 20 % of the samples at
+  3.0 MS/s.
+- **Bluetooth audio** (experimental, Settings → BLUETOOTH AUDIO): every source through the board's own ESP32-C6.
+  Tested with Soundcore R50i earbuds over Classic A2DP. Needs experimental ESP32-C6 firmware, which you install
+  yourself after safety checks ([details](#bluetooth-headphones-and-speakers-experimental)).
+- **Equaliser:** 10 bands, presets, automatic preamp and a limiter, for every source and every output. The **EQ**
+  button sits next to the volume on RADIO and DAB+.
 - **Audio output:** speaker, PCM5102A and Bluetooth in any combination.
-- **More free memory:** LVGL now keeps its objects in PSRAM. Free internal RAM while FM plays went from
-  ~9 KB to ~70 KB, which keeps USB streaming and Bluetooth stable.
+- **More free memory:** LVGL keeps its objects in PSRAM, so ~70 KB of internal RAM stays free while FM plays
+  (was ~9 KB).
 
 ## Features
 
@@ -64,7 +70,7 @@ No PC, phone or network needed.
 | **MESSAGES** | Decoded RDS, APRS, POCSAG, ACARS and system messages, with filters. |
 | **433** | 433.92 MHz ISM monitor (remotes, weather sensors). |
 | **SSTV** | Slow-scan TV pictures from the **on-board microphones** or from the radio audio (e.g. ISS on 145.800 MHz). Automatic mode detection (VIS), slant correction, saves to microSD. |
-| **SETTINGS** | Brightness, **themes** (Graphite, Nord, Mocha, Tokyo Night, Night with little blue light, Red night), **audio output (speaker / PCM5102A / Bluetooth, any combination)**, **10-band equaliser** for every source, **Bluetooth audio** (experimental), frequency correction, FM de-emphasis, bias-T, your location, USB device info (incl. declared power draw), system status. |
+| **SETTINGS** | Brightness, **themes** (Graphite, Nord, Mocha, Tokyo Night, Night with little blue light, Red night), **audio output (speaker / PCM5102A / Bluetooth, any combination)**, **10-band equaliser** for every source, **Bluetooth audio** (experimental), **Wi-Fi**, frequency correction, FM de-emphasis, bias-T, your location, USB device info (incl. declared power draw), system status. |
 
 More:
 
@@ -76,6 +82,8 @@ More:
   ESP32-C6 firmware, which the firmware carries but installs only on your request after safety
   checks. See
   [Bluetooth headphones and speakers](#bluetooth-headphones-and-speakers-experimental).
+- **Network (optional):** Wi-Fi, a web remote control, AirPlay and DLNA through the board's own ESP32-C6. See
+  [sdr7b/docs/NETWORK.md](sdr7b/docs/NETWORK.md).
 - **SSTV modes:** Martin M1/M2, Scottie S1/S2/DX, Robot 36/72, PD 50/90/120/160/180/240/290.
 - **Settings are saved** across power cycles. The volume always starts at 5 %.
 - **Serial console** to control everything from a PC.
@@ -86,6 +94,12 @@ More:
 
 | | |
 | --- | --- |
+| ![MEDIA tab](gallery/media-tab-audio-cd.jpg) | ![World radio](gallery/world-radio-map.jpg) |
+| MEDIA tab: sources and an Audio CD playing | World radio: stations on the map, Türkiye in the panel (while the list was loading) |
+| ![Audio CD with cover](gallery/player-audio-cd-cover.jpg) | ![Spectrum](gallery/player-spectrum.jpg) |
+| Player page: Audio CD with its cover from Cover Art Archive | Player page: spectrum of the audio sent to the outputs |
+| ![USB DVD drive](gallery/setup-usb-dvd-drive.jpg) | ![MP3s from a data CD](gallery/media-data-cd-mp3.jpg) |
+| Audio CD from an ASUS USB DVD writer | MP3s from a data CD |
 | ![DAB+ station list](gallery/dab-station-list.jpg) | ![DAB+ slideshow](gallery/dab-alem-fm-slideshow.jpg) |
 | DAB+ station list | DAB+ slideshow and station info |
 | ![Settings](gallery/settings-usb-audio-output.jpg) | ![PCM5102A wired up](gallery/dab-with-pcm5102a-wiring.jpg) |
@@ -98,7 +112,8 @@ More:
 | SDR PERFORMANCE: sample-rate benchmark | Settings: theme, outputs, EQ, Bluetooth |
 
 Video: [FM spectrum and waterfall](gallery/fm-spectrum-waterfall.mp4). All pictures are in
-[`gallery/`](gallery/). The new ones are screenshots taken on the board (console `shot`).
+[`gallery/`](gallery/). The v0.3.0 pictures are photos of the screen; the v0.2.0 ones are screenshots taken on
+the board (console `shot`).
 
 ## What you need
 
@@ -121,8 +136,8 @@ images are not interchangeable:
 
 | Chip revision | File |
 | --- | --- |
-| v3.x (current boards) | `sdr7b-v0.2.0-esp32p4-rev3.bin` |
-| v1.x (early boards) | `sdr7b-v0.2.0-esp32p4-rev1.bin` |
+| v3.x (current boards) | `sdr7b-v0.3.0-esp32p4-rev3.bin` |
+| v1.x (early boards) | `sdr7b-v0.3.0-esp32p4-rev1.bin` |
 
 Not sure which you have? The flasher prints it (`Chip is ESP32-P4 (revision v3.2)`), or run:
 
@@ -143,19 +158,19 @@ python -m esptool --chip esp32p4 -p PORT chip_id
 - **Command line:**
 
   ```bash
-  python -m esptool --chip esp32p4 -p PORT write_flash 0x0 sdr7b-v0.2.0-esp32p4-rev3.bin
+  python -m esptool --chip esp32p4 -p PORT write_flash 0x0 sdr7b-v0.3.0-esp32p4-rev3.bin
   ```
 
 If the port does not show up, hold **BOOT**, press and release **RESET**, then release
 **BOOT** and try again. Check the download with `SHA256SUMS.txt` if you like.
 
 **Writing the full image at `0x0` resets the saved settings.** That includes stations, theme, EQ and
-Bluetooth pairings. To update from v0.1.0 and keep them, use the app-only file instead. It is on the
-[GitHub release](https://github.com/smhgzll/sdr7b/releases): `sdr7b-v0.2.0-esp32p4-rev3-app.bin`, or the
+Bluetooth pairings. To update from v0.1.0 or v0.2.0 and keep them, use the app-only file instead. It is on the
+[GitHub release](https://github.com/smhgzll/sdr7b/releases): `sdr7b-v0.3.0-esp32p4-rev3-app.bin`, or the
 `rev1` one. Write it at `0x20000`:
 
 ```bash
-python -m esptool --chip esp32p4 -p PORT write_flash 0x20000 sdr7b-v0.2.0-esp32p4-rev3-app.bin
+python -m esptool --chip esp32p4 -p PORT write_flash 0x20000 sdr7b-v0.3.0-esp32p4-rev3-app.bin
 ```
 
 The Bluetooth audio feature also needs the experimental ESP32-C6 firmware. The image carries it, but installs
@@ -360,6 +375,8 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
 | `theme graphite\|nord\|mocha\|tokyo\|night\|red` | theme |
 | `media sources`, `media ls /usb`, `media play <file\|folder\|list.m3u>`, `media pause\|next\|prev\|stop`, `media goto <n>`, `media radio <n>` | music files and web radio; `media help` lists the rest |
 | `cd info`, `cd toc`, `cd play [n]`, `cd eject`, `cd speed 4`, `cd deemph auto`, `cd lookup` | Audio CD; `cd help` lists the rest |
+| `wifi`, `wifi on\|off`, `wifi scan`, `wifi connect "net" "password"`, `wifi forget <name>` | Wi-Fi |
+| `airplay on\|off`, `dlna on\|off`, `dlna play <url>`, `stream`, `stream stop` | AirPlay and DLNA receivers, the stream that plays |
 | `rmap`, `rmap load`, `rmap update` | World radio station list: status, load (from the card if it is there), download again |
 | `audio`, `audio samplerate`, `audio bitperfect` | what the output is playing and at which rate |
 | `usb` | connected USB devices |
@@ -381,6 +398,10 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
     was driven from the serial console; tapping and dragging it by hand is not tried yet.
   - USB sticks, the microSD card as a music source, other file formats, MusicBrainz and USB hubs are not tried yet.
   - Output is always resampled to 48 kHz, so it is **not bit-perfect**.
+- **Network:** tested on the board: Wi-Fi, the web remote control, AirPlay from an iPhone (a 5-minute run with
+  0 packets lost) and DLNA with URLs from a PC. Not tried yet: favourites and DLNA from an Android app. The web
+  remote control has no password, so anyone on the same network can use it. While Bluetooth Classic runs, a Wi-Fi
+  scan finds no networks.
 - **Wi-Fi is slow:** through the board's ESP32-C6, downloads reach about 110-140 KB/s even from a PC on the same
   network, and 50-70 KB/s from radio-browser. That is plenty for radio streams, but the first download of the world
   radio list (about 15 MB) takes about 5 minutes. The cause is not found yet.
@@ -458,7 +479,10 @@ This project stands on the work of others. Thank you!
     list is fetched at run time and is not part of this repository.
   - [Natural Earth](https://www.naturalearthdata.com) (public domain) provides the land and borders of the world map
     (`sdr7b/main/worldmap.bin`, made by `sdr7b/tools/gen_worldmap.py`).
-- **[LVGL](https://lvgl.io)**: graphics library (MIT).
+- **[LVGL](https://lvgl.io)**: graphics library (MIT), with its Montserrat font (SIL OFL 1.1), from which
+  `sdr7b/main/fonts` adds the Latin Extended letters.
+- **Theme colours:** [Nord](https://www.nordtheme.com) (MIT), [Catppuccin](https://catppuccin.com) Mocha (MIT)
+  and [Tokyo Night](https://github.com/folke/tokyonight.nvim) (Apache-2.0).
 - **[Waveshare](https://www.waveshare.com)**: the board and its
   [BSP](https://components.espressif.com/components/waveshare/esp32_p4_wifi6_touch_lcd_7b)
   (Apache-2.0) and [examples](https://github.com/waveshareteam/ESP32-P4-WIFI6-Touch-LCD-7B).
