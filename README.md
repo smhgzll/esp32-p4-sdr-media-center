@@ -4,11 +4,20 @@ A standalone RTL-SDR receiver for the **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B**.
 Plug an RTL-SDR dongle into the board's USB-A port and you get FM radio with RDS, DAB+
 digital radio, analog TV, SSTV pictures, aircraft and ship tracking and more, on a 7" touch
 screen.
-No PC, phone or network needed.
+It is also a media centre: Audio CDs from a USB drive, music files, internet radio from a world map, AirPlay and
+DLNA.
+No PC, phone or network needed for the radio.
 
 ![DAB+ with slideshow](gallery/dab-number1-fm-slideshow.jpg)
 
 ## What's new in v0.3.0
+
+| | | |
+| --- | --- | --- |
+| ![MEDIA tab](gallery/media-tab-audio-cd.jpg) | ![World radio](gallery/world-radio-map.jpg) | ![Audio CD with cover](gallery/player-audio-cd-cover.jpg) |
+| MEDIA tab with an Audio CD playing | World radio | Audio CD with its cover from Cover Art Archive |
+| ![Spectrum](gallery/player-spectrum.jpg) | ![USB DVD drive](gallery/setup-usb-dvd-drive.jpg) | ![MP3s from a data CD](gallery/media-data-cd-mp3.jpg) |
+| Spectrum of the audio sent to the outputs | With an ASUS USB DVD writer | MP3s from a data CD |
 
 - **Media centre** (new MEDIA tab, **partly tested on the board**: an Audio CD, MP3s from a data CD and web radio
   play):
@@ -94,12 +103,6 @@ More:
 
 | | |
 | --- | --- |
-| ![MEDIA tab](gallery/media-tab-audio-cd.jpg) | ![World radio](gallery/world-radio-map.jpg) |
-| MEDIA tab: sources and an Audio CD playing | World radio: stations on the map, Türkiye in the panel (while the list was loading) |
-| ![Audio CD with cover](gallery/player-audio-cd-cover.jpg) | ![Spectrum](gallery/player-spectrum.jpg) |
-| Player page: Audio CD with its cover from Cover Art Archive | Player page: spectrum of the audio sent to the outputs |
-| ![USB DVD drive](gallery/setup-usb-dvd-drive.jpg) | ![MP3s from a data CD](gallery/media-data-cd-mp3.jpg) |
-| Audio CD from an ASUS USB DVD writer | MP3s from a data CD |
 | ![DAB+ station list](gallery/dab-station-list.jpg) | ![DAB+ slideshow](gallery/dab-alem-fm-slideshow.jpg) |
 | DAB+ station list | DAB+ slideshow and station info |
 | ![Settings](gallery/settings-usb-audio-output.jpg) | ![PCM5102A wired up](gallery/dab-with-pcm5102a-wiring.jpg) |
@@ -112,8 +115,8 @@ More:
 | SDR PERFORMANCE: sample-rate benchmark | Settings: theme, outputs, EQ, Bluetooth |
 
 Video: [FM spectrum and waterfall](gallery/fm-spectrum-waterfall.mp4). All pictures are in
-[`gallery/`](gallery/). The v0.3.0 pictures are photos of the screen; the v0.2.0 ones are screenshots taken on
-the board (console `shot`).
+[`gallery/`](gallery/). The v0.3.0 photos are under [What's new](#whats-new-in-v030). The screenshots here
+were taken on the board with earlier versions (console `shot`), so the themes and some pages look different now.
 
 ## What you need
 
