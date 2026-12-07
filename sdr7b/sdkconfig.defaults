@@ -76,3 +76,45 @@ CONFIG_ESP_HOSTED_SDR7B_LAZY_INIT=y
 CONFIG_ESP_HOSTED_SDR7B_TASK_CORE=0
 # LE Audio host state lives in PSRAM (EXT_RAM_NOINIT_ATTR)
 CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY=y
+
+# Wi-Fi station through the C6 (esp_wifi_remote, wifi_manager.c): off by default, started from Settings > WI-FI.
+# lwIP's buffers go to PSRAM first (internal RAM is short while the RTL-SDR streams).
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# the values the board was tested with (2026-11-28); with the option above IDF would default to 16 / 16 / unlimited
+CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS=4
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10
+CONFIG_ESP_WIFI_RX_BA_WIN=6
+CONFIG_WIFI_RMT_STATIC_RX_BUFFER_NUM=10
+CONFIG_WIFI_RMT_RX_BA_WIN=6
+CONFIG_LWIP_LOCAL_HOSTNAME="sdr7b"
+# mDNS (sdr7b.local, service announcements): task and memory in PSRAM, station only
+CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
+CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
+# CONFIG_MDNS_ENABLE_CONSOLE_CLI is not set
+# CONFIG_MDNS_PREDEF_NETIF_AP is not set
+# CONFIG_MDNS_PREDEF_NETIF_ETH is not set
+# web server, mDNS, AirPlay (RTSP + 3 UDP) and the DLNA renderer need more than the default 10 sockets
+CONFIG_LWIP_MAX_SOCKETS=20
+# TLS (https internet radio) and the AirPlay RSA work in PSRAM: internal RAM is short
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# big static buffers of the network code (EXT_RAM_BSS_ATTR) live in PSRAM
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# AirPlay sends its RTP packets in bursts: room for them in the UDP socket (6 lost ~1 % of the packets)
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=64
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
+# TCP receive window: IDF's 5760 bytes allow ~100 KB/s from a server 50 ms away (the radio map's 30 MB station
+# list took minutes). Received packets are copied to PSRAM by the hosted driver (patch in its sdio_drv.c), so a full
+# window costs no internal RAM.
+CONFIG_LWIP_TCP_WND_DEFAULT=65534
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=48
+# buttons do not grow when pressed (ui_theme.c has its own pressed look)
+# CONFIG_LV_THEME_DEFAULT_GROW is not set
+# MEDIA tab: long file names (UTF-8) for music on the microSD card, USB sticks and data discs; FAT volumes: microSD,
+# USB stick, one spare
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=255
+CONFIG_FATFS_API_ENCODING_UTF_8=y
+CONFIG_FATFS_VOLUME_COUNT=3
+# USB hubs (RTL-SDR, CD drive and USB stick on the one USB-A port). The ESP32-P4 has no transaction translator:
+# behind a hub only high-speed devices work (RTL-SDR, CD/DVD bridges and USB sticks are high speed).
+CONFIG_USB_HOST_HUBS_SUPPORTED=y

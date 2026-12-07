@@ -32,6 +32,7 @@
 #include "audio_out.h"
 #include "audio_route.h"
 #include "bt_kvcache.h"
+#include "c6_link.h"
 #include "msglog.h"
 
 static const char *TAG = "bt_mgr";
@@ -41,7 +42,6 @@ static const char *TAG = "bt_mgr";
  * free while the RTL-SDR streams: FM ~73 KB, TV ~61 KB (largest block 30 KB). The rest is margin for the audio
  * hosts (not measured yet - they need the experimental C6 firmware) and the radio. */
 #define MIN_FREE_INTERNAL (32 * 1024)
-#define MIN_LARGEST_BLOCK (8 * 1024)
 #define LE_SCAN_S 6
 #define CLASSIC_SCAN_MS 6500
 
@@ -307,37 +307,28 @@ static bool hosts_mode_ok(void)
 
 static esp_err_t transport_up(void)
 {
-    if (!s_transport_init) {
-        const size_t free_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-        const size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-        if (free_int < MIN_FREE_INTERNAL || big < MIN_LARGEST_BLOCK) {
-            set_msg("Not enough internal RAM to start the C6 link now (%u KB free, block %u B) - Bluetooth stays on: "
-                    "restart the board",
-                    (unsigned)(free_int / 1024), (unsigned)big);
-            portENTER_CRITICAL(&s_mux);
-            s_st.restart_needed = true;
-            portEXIT_CRITICAL(&s_mux);
-            return ESP_ERR_NO_MEM;
-        }
-        ESP_LOGI(TAG, "starting esp_hosted (internal heap %u KB free, largest block %u B)", (unsigned)(free_int / 1024),
-                 (unsigned)big);
-        if (esp_hosted_init() != ESP_OK) {
-            set_msg("esp_hosted init failed");
-            return ESP_FAIL;
-        }
+    /* the link is shared with Wi-Fi (c6_link.c): whoever comes first starts it */
+    if (!c6_link_is_up()) {
+        set_msg("Connecting to the ESP32-C6 over SDIO...");
+    }
+    char why[96];
+    const esp_err_t lerr = c6_link_up(MIN_FREE_INTERNAL, 15000, why, sizeof(why));
+    if (c6_link_started() && !s_transport_init) {
         s_transport_init = true;
         portENTER_CRITICAL(&s_mux);
         s_st.transport_init = true;
         portEXIT_CRITICAL(&s_mux);
-        ESP_LOGI(TAG, "esp_hosted started: internal heap %u KB free (was %u KB)",
-                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(free_int / 1024));
     }
-    if (!esp_hosted_cyberdeck_transport_up()) {
-        set_msg("Connecting to the ESP32-C6 over SDIO...");
-        if (esp_hosted_cyberdeck_connect(15000) != ESP_OK) {
-            set_msg("The ESP32-C6 does not answer over SDIO");
-            return ESP_ERR_TIMEOUT;
-        }
+    if (lerr == ESP_ERR_NO_MEM) {
+        set_msg("%s - Bluetooth stays on: restart the board", why);
+        portENTER_CRITICAL(&s_mux);
+        s_st.restart_needed = true;
+        portEXIT_CRITICAL(&s_mux);
+        return lerr;
+    }
+    if (lerr != ESP_OK) {
+        set_msg("%s", why);
+        return lerr;
     }
     char ver[32] = "";
     const esp_err_t verr = bt_fw_read_version(ver, sizeof(ver));
@@ -509,11 +500,11 @@ static void do_disable(void)
     sm_event(BT_EV_DISABLE);
     portENTER_CRITICAL(&s_mux);
     s_st.dev_name[0] = s_st.dev_addr[0] = '\0';
-    if (s_transport_init) {
+    if (c6_link_started()) {
         s_st.restart_needed = true; /* the transport keeps its memory until a restart */
     }
     portEXIT_CRITICAL(&s_mux);
-    set_msg("Bluetooth off%s", s_transport_init ? " (memory is released at the next restart)" : "");
+    set_msg("Bluetooth off%s", c6_link_started() ? " (memory is released at the next restart)" : "");
 }
 
 static void do_mode(bt_mode_t m, bool force)
@@ -851,7 +842,7 @@ static void do_forget(int idx)
 static void fw_facts(c6_facts_t *f)
 {
     memset(f, 0, sizeof(*f));
-    f->transport_up = s_transport_init && esp_hosted_cyberdeck_transport_up();
+    f->transport_up = c6_link_is_up();
     portENTER_CRITICAL(&s_mux);
     f->version_known = s_st.c6_version[0] != '\0';
     snprintf(f->running, sizeof(f->running), "%s", s_st.c6_version);
@@ -865,7 +856,7 @@ static void fw_facts(c6_facts_t *f)
 
 static void do_fw_check(void)
 {
-    if (s_transport_init && esp_hosted_cyberdeck_transport_up() && !s_st.c6_version[0]) {
+    if (c6_link_is_up() && !s_st.c6_version[0]) {
         char ver[32];
         if (bt_fw_read_version(ver, sizeof(ver)) == ESP_OK) {
             portENTER_CRITICAL(&s_mux);
@@ -1391,6 +1382,10 @@ void bt_manager_get_status(bt_status_t *out)
     out->state = s_sm.st;
     out->ndev = s_ndev;
     portEXIT_CRITICAL(&s_mux);
+    out->transport_init = c6_link_started(); /* Wi-Fi may have started the shared link */
+    if (!out->transport_init) {
+        out->transport_up = false;
+    }
     bt_audio_sink_get_stats(&out->sink);
     /* pairing shows while the Classic connect call runs */
     if (out->state == BT_ST_CONNECTING && s_st.classic_host && s_mode == BT_MODE_CLASSIC) {
@@ -1418,6 +1413,11 @@ bool bt_manager_enabled(void)
     return s_enabled;
 }
 
+bool bt_manager_c6_busy(void)
+{
+    return s_sm.st == BT_ST_FW_UPDATE;
+}
+
 bool bt_manager_streaming(void)
 {
     return s_streaming;
@@ -1425,7 +1425,7 @@ bool bt_manager_streaming(void)
 
 bool bt_manager_transport_initialised(void)
 {
-    return s_transport_init;
+    return c6_link_started();
 }
 
 void bt_manager_print_diag(void)
@@ -1437,7 +1437,7 @@ void bt_manager_print_diag(void)
            (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
            (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
-    if (s_transport_init) {
+    if (c6_link_started()) {
         printf("esp_hosted: stale RPC responses %lu, NULL copies %lu\n",
                (unsigned long)esp_hosted_cyberdeck_stale_responses(),
                (unsigned long)esp_hosted_cyberdeck_null_copies());

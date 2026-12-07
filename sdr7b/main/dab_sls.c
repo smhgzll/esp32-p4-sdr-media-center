@@ -21,6 +21,8 @@ static const char *TAG = "dab_sls";
 #define MAX_DIM 1024
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+static StaticSemaphore_t s_dec_buf;
+static SemaphoreHandle_t s_dec_mtx; /* one decode at a time (the JPEG engine is shared with network cover art) */
 static TaskHandle_t s_task;
 
 /* encoded object: written by the DSP task when !s_in_busy */
@@ -166,8 +168,10 @@ static void sls_task(void *arg)
         memset(&sl, 0, sizeof(sl));
         snprintf(sl.name, sizeof(sl.name), "%s", s_in_name);
         sl.bytes = (uint32_t)s_in_len;
+        xSemaphoreTake(s_dec_mtx, portMAX_DELAY);
         const bool ok = s_in_subtype == 1 ? decode_jpeg(s_in, s_in_len, &sl)
                                           : decode_png(s_in, s_in_len, &sl);
+        xSemaphoreGive(s_dec_mtx);
         s_in_busy = false;
         if (ok) {
             s_stats.decoded++;
@@ -181,8 +185,38 @@ static void sls_task(void *arg)
     }
 }
 
+static void dec_mtx_init(void)
+{
+    static portMUX_TYPE m = portMUX_INITIALIZER_UNLOCKED;
+    portENTER_CRITICAL(&m);
+    if (!s_dec_mtx) {
+        s_dec_mtx = xSemaphoreCreateMutexStatic(&s_dec_buf);
+    }
+    portEXIT_CRITICAL(&m);
+}
+
+bool dab_sls_decode_image(const uint8_t *data, size_t len, dab_slide_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!data || len < 8) {
+        return false;
+    }
+    dec_mtx_init();
+    bool ok = false;
+    xSemaphoreTake(s_dec_mtx, portMAX_DELAY);
+    if (data[0] == 0xFF && data[1] == 0xD8) {
+        ok = decode_jpeg(data, len, out);
+    } else if (!memcmp(data, "\x89PNG", 4)) {
+        ok = decode_png(data, len, out);
+    }
+    xSemaphoreGive(s_dec_mtx);
+    out->bytes = (uint32_t)len;
+    return ok;
+}
+
 void dab_sls_start(void)
 {
+    dec_mtx_init();
     if (s_task) {
         return;
     }

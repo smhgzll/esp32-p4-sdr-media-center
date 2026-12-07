@@ -128,6 +128,8 @@ bool bt_manager_fw_install(const char *confirm);
 void bt_manager_get_status(bt_status_t *out);
 int bt_manager_get_devices(bt_device_t *out, int max);
 bool bt_manager_enabled(void);
+/** A C6 firmware install (or its reboot) is in progress: nobody else may reset the C6 now (Wi-Fi checks this). */
+bool bt_manager_c6_busy(void);
 /** A Bluetooth device accepts audio right now. */
 bool bt_manager_streaming(void);
 const char *bt_mode_name(bt_mode_t m);

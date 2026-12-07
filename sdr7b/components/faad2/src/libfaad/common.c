@@ -34,6 +34,9 @@
 #include "structs.h"
 
 #include <stdlib.h>
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 #include "syntax.h"
 
 
@@ -175,6 +178,11 @@ void *faad_malloc(size_t size)
 {
 #if 0 // defined(_WIN32) && !defined(_WIN32_WCE)
     return _aligned_malloc(size, 16);
+#elif defined(ESP_PLATFORM)
+    /* sdr7b: decoder state in PSRAM. Plain malloc() puts the many small (< 4 KB) HE-AAC / SBR blocks in internal
+     * RAM, which then runs out for Wi-Fi (esp_hosted asserts on a failed semaphore). */
+    void *p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(size);
 #else   // #ifdef 0
     return malloc(size);
 #endif  // #ifdef 0

@@ -20,11 +20,26 @@ void audio_out_push(const float *mono, size_t n);
  *  stereo; the on-board speaker (mono) gets (L + R) / 2. */
 void audio_out_push_stereo(const float *lr, size_t frames);
 
+/** Who is heard: the radio (default) or a network stream (AirPlay / DLNA, net_audio.c). While a network stream
+ *  owns the output, the radio's pushes are dropped before the equaliser (one producer at a time). */
+typedef enum {
+    AUDIO_SRC_RADIO = 0,
+    AUDIO_SRC_NET = 1,
+} audio_src_t;
+void audio_out_set_source(audio_src_t src);
+audio_src_t audio_out_get_source(void);
+/** Push for a given source (dropped unless it owns the output). */
+void audio_out_push_stereo_from(audio_src_t src, const float *lr, size_t frames);
+/** Audio waiting before the outputs that play (local ring, or the Bluetooth queue when only Bluetooth plays),
+ *  in ms - for producers that pace themselves (network streams). */
+uint32_t audio_out_backlog_ms(void);
+
 /** 0..100 */
 void audio_out_set_volume(int percent);
 int audio_out_get_volume(void);
 
 void audio_out_set_mute(bool mute);
+bool audio_out_get_mute(void);
 
 /** Optional listener for everything pushed (before volume), e.g. the SSTV
  *  decoder on radio audio. Called from the pushing task; must not block. */
@@ -86,6 +101,11 @@ void audio_out_eq_get(aeq_settings_t *out);
 void audio_out_eq_set(const aeq_settings_t *s, bool save);
 /** Audio blocks in which the limiter reduced the level (since boot). */
 uint32_t audio_out_eq_limiter_events(void);
+
+/** Visualiser (VU meters, spectrum analyser): copies the newest `frames` (at most 4096) stereo frames sent to the
+ *  outputs - after the equaliser, before the volume, 48 kHz - into lr (2 * frames floats). Returns a counter of the
+ *  frames written so far (unchanged = no new audio). The first call starts the tap (32 KB of PSRAM). */
+uint32_t audio_out_viz_read(float *lr, uint32_t frames);
 
 /** Underrun / overflow counters for diagnostics. */
 void audio_out_get_stats(unsigned *underruns, unsigned *overflows);

@@ -14,9 +14,6 @@
 #include "bt_firmware.h"
 #include "bt_manager.h"
 
-#define COL_OK 0x6BE675
-#define COL_BAD 0xFF6B4A
-#define COL_BLUE 0x4A9DFF
 
 static lv_obj_t *s_modal, *s_en_sw, *s_mode_bm, *s_rc_sw, *s_status, *s_list, *s_conn, *s_vol_sl, *s_vol_lbl,
     *s_fb_dd, *s_btn_scan, *s_btn_conn, *s_btn_disc, *s_btn_forget;
@@ -120,8 +117,8 @@ static void rebuild_list(void)
         s_sel = -1;
     }
     if (s_ndevs == 0) {
-        lv_list_add_text(s_list, s_st.mode == BT_MODE_STANDARD ? "Choose LE AUDIO or CLASSIC AUDIO, then SCAN"
-                                                               : "No devices yet - put yours in pairing mode, SCAN");
+        lv_list_add_text(s_list, s_st.mode == BT_MODE_STANDARD ? "Choose LE Audio or Classic audio, then Scan"
+                                                               : "No devices yet - put yours in pairing mode, Scan");
         return;
     }
     for (int i = 0; i < s_ndevs; i++) {
@@ -138,7 +135,7 @@ static void rebuild_list(void)
         lv_obj_add_flag(b, LV_OBJ_FLAG_CHECKABLE);
         lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICK_FOCUSABLE);
         lv_obj_add_event_cb(b, dev_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_set_style_text_font(b, &lv_font_montserrat_16, 0);
+        lv_obj_set_style_text_font(b, &ui_font_16, 0);
         lv_obj_set_style_text_color(b, ui_hex(d->usable ? COL_TEXT : COL_DIM), 0);
         set_checked(b, i == s_sel);
     }
@@ -212,7 +209,7 @@ static void refresh(void)
                  (unsigned long)k->stale_drops);
     } else {
         snprintf(b, sizeof(b), "No audio device connected.\n"
-                               "Bluetooth audio needs the experimental ESP32-C6 firmware - see C6 FIRMWARE.\n"
+                               "Bluetooth audio needs the experimental ESP32-C6 firmware - see C6 firmware.\n"
                                "Classic A2DP is software Bluetooth on a BLE radio: expect devices that do not work.");
     }
     set_text_if_changed(s_conn, b);
@@ -362,17 +359,17 @@ void ui_bt_open(void)
     }
     s_modal = make_modal(LV_SYMBOL_BLUETOOTH " Bluetooth audio (experimental)");
     lv_obj_set_style_bg_opa(s_modal, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_modal, ui_hex(0x0A0F18), 0);
+    lv_obj_set_style_bg_color(s_modal, ui_hex(COL_BG), 0);
     lv_obj_add_event_cb(s_modal, deleted_cb, LV_EVENT_DELETE, NULL);
     s_list_gen = 0xFFFFFFFF;
     s_sel = -1;
 
     /* top row */
-    make_label(s_modal, &lv_font_montserrat_16, 12, 56, "Bluetooth");
+    make_label(s_modal, &ui_font_16, 12, 56, "Bluetooth");
     s_en_sw = lv_switch_create(s_modal);
     lv_obj_set_pos(s_en_sw, 104, 52);
     lv_obj_add_event_cb(s_en_sw, en_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    static const char *modes[] = {"STANDARD", "LE AUDIO", "CLASSIC AUDIO", ""};
+    static const char *modes[] = {"Standard", "LE Audio", "Classic audio", ""};
     s_mode_bm = lv_buttonmatrix_create(s_modal);
     lv_buttonmatrix_set_map(s_mode_bm, modes);
     lv_buttonmatrix_set_button_ctrl_all(s_mode_bm, LV_BUTTONMATRIX_CTRL_CHECKABLE);
@@ -380,14 +377,14 @@ void ui_bt_open(void)
     lv_obj_set_pos(s_mode_bm, 180, 44);
     lv_obj_set_size(s_mode_bm, 470, 46);
     lv_obj_set_style_pad_all(s_mode_bm, 3, 0);
-    lv_obj_set_style_text_font(s_mode_bm, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_font(s_mode_bm, &ui_font_16, 0);
     lv_obj_add_event_cb(s_mode_bm, mode_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    make_label(s_modal, &lv_font_montserrat_16, 668, 56, "Auto-reconnect");
+    make_label(s_modal, &ui_font_16, 668, 56, "Auto-reconnect");
     s_rc_sw = lv_switch_create(s_modal);
     lv_obj_set_pos(s_rc_sw, 800, 52);
     lv_obj_add_event_cb(s_rc_sw, rc_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
-    s_status = make_label(s_modal, &lv_font_montserrat_14, 12, 98, "");
+    s_status = make_label(s_modal, &ui_font_14, 12, 98, "");
     lv_obj_set_width(s_status, SCR_W - 24);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_MODE_WRAP);
 
@@ -398,25 +395,27 @@ void ui_bt_open(void)
 
     /* right column */
     const int x = 664, w = SCR_W - x - 12;
-    s_btn_scan = make_button(s_modal, x, 160, w, 44, LV_SYMBOL_REFRESH " SCAN", scan_cb, NULL);
-    s_btn_conn = make_button(s_modal, x, 210, (w - 6) / 2, 44, "CONNECT", conn_cb, NULL);
-    s_btn_disc = make_button(s_modal, x + (w + 6) / 2, 210, (w - 6) / 2, 44, "DISCONNECT", disc_cb, NULL);
-    lv_obj_set_style_text_font(lv_obj_get_child(s_btn_disc, 0), &lv_font_montserrat_14, 0);
-    s_btn_forget = make_button(s_modal, x, 260, (w - 6) / 2, 44, "FORGET", forget_cb, NULL);
-    make_button(s_modal, x + (w + 6) / 2, 260, (w - 6) / 2, 44, "C6 FIRMWARE", fw_btn_cb, NULL);
-    lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(s_modal, -1), 0), &lv_font_montserrat_14, 0);
-    make_label(s_modal, &lv_font_montserrat_14, x, 316, "Bluetooth volume");
-    s_vol_lbl = make_label(s_modal, &lv_font_montserrat_14, x + w - 50, 316, "");
+    s_btn_scan = make_button(s_modal, x, 160, w, 44, LV_SYMBOL_REFRESH "  Scan", scan_cb, NULL);
+    s_btn_conn = make_button(s_modal, x, 210, (w - 6) / 2, 44, "Connect", conn_cb, NULL);
+    ui_btn_role(s_btn_conn, UI_ROLE_PRIMARY);
+    s_btn_disc = make_button(s_modal, x + (w + 6) / 2, 210, (w - 6) / 2, 44, "Disconnect", disc_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(s_btn_disc, 0), &ui_font_14, 0);
+    s_btn_forget = make_button(s_modal, x, 260, (w - 6) / 2, 44, "Forget", forget_cb, NULL);
+    ui_btn_role(s_btn_forget, UI_ROLE_DANGER);
+    make_button(s_modal, x + (w + 6) / 2, 260, (w - 6) / 2, 44, "C6 firmware", fw_btn_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(s_modal, -1), 0), &ui_font_14, 0);
+    make_label(s_modal, &ui_font_14, x, 316, "Bluetooth volume");
+    s_vol_lbl = make_label(s_modal, &ui_font_14, x + w - 50, 316, "");
     s_vol_sl = make_slider(s_modal, x + 8, 344, w - 16, 0, 100, 80, vol_cb);
-    make_label(s_modal, &lv_font_montserrat_14, x, 374, "When the device is away:");
+    make_label(s_modal, &ui_font_14, x, 374, "When the device is away:");
     s_fb_dd = lv_dropdown_create(s_modal);
     lv_dropdown_set_options_static(s_fb_dd, "Silence, reconnect\nMute, no reconnect\nOn-board speaker\nPCM5102A");
     lv_obj_set_pos(s_fb_dd, x, 396);
     lv_obj_set_width(s_fb_dd, w);
     lv_obj_add_event_cb(s_fb_dd, fb_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    make_button(s_modal, x, 450, w, 40, LV_SYMBOL_CLOSE " CLOSE", close_cb, s_modal);
+    make_button(s_modal, x, 450, w, 40, LV_SYMBOL_CLOSE "  Close", close_cb, s_modal);
 
-    s_conn = make_label(s_modal, &lv_font_montserrat_14, 12, 470, "");
+    s_conn = make_label(s_modal, &ui_font_14, 12, 470, "");
     lv_obj_set_width(s_conn, 640);
     lv_label_set_long_mode(s_conn, LV_LABEL_LONG_MODE_WRAP);
 
@@ -553,25 +552,25 @@ static void fw_open(void)
     }
     s_fw = make_modal("ESP32-C6 firmware (Bluetooth audio)");
     lv_obj_set_style_bg_opa(s_fw, LV_OPA_COVER, 0); /* opens over the Bluetooth page */
-    lv_obj_set_style_bg_color(s_fw, ui_hex(0x0A0F18), 0);
+    lv_obj_set_style_bg_color(s_fw, ui_hex(COL_BG), 0);
     lv_obj_add_event_cb(s_fw, fw_deleted_cb, LV_EVENT_DELETE, NULL);
-    s_fw_info = make_label(s_fw, &lv_font_montserrat_14, 12, 52, "");
+    s_fw_info = make_label(s_fw, &ui_font_14, 12, 52, "");
     lv_obj_set_width(s_fw_info, 700);
     lv_label_set_long_mode(s_fw_info, LV_LABEL_LONG_MODE_WRAP);
     const int x = 724, w = SCR_W - x - 12;
-    make_button(s_fw, x, 52, w, 46, "CHECK COMPATIBILITY", fw_check_cb, NULL);
-    lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(s_fw, -1), 0), &lv_font_montserrat_14, 0);
-    make_button(s_fw, x, 104, w, 46, "CONFIRM C6 BACKUP...", fw_backup_cb, NULL);
-    lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(s_fw, -1), 0), &lv_font_montserrat_14, 0);
-    s_fw_install = make_button(s_fw, x, 156, w, 46, "INSTALL EXPERIMENTAL", fw_install_cb, NULL);
-    lv_obj_set_style_text_font(lv_obj_get_child(s_fw_install, 0), &lv_font_montserrat_14, 0);
-    lv_obj_set_style_bg_color(s_fw_install, ui_hex(0xB0402A), 0);
-    make_button(s_fw, x, 208, w, 46, "RESTORE ORIGINAL", fw_restore_cb, NULL);
-    lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(s_fw, -1), 0), &lv_font_montserrat_14, 0);
-    make_button(s_fw, x, 260, w, 46, "VIEW DIAGNOSTICS", fw_diag_cb, NULL);
-    lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(s_fw, -1), 0), &lv_font_montserrat_14, 0);
-    make_button(s_fw, x, 312, w, 46, LV_SYMBOL_CLOSE " CLOSE", close_cb, s_fw);
-    s_fw_diag = make_label(s_fw, &lv_font_montserrat_14, 12, 420, "");
+    make_button(s_fw, x, 52, w, 46, "Check compatibility", fw_check_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(s_fw, -1), 0), &ui_font_14, 0);
+    make_button(s_fw, x, 104, w, 46, "Confirm C6 backup...", fw_backup_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(s_fw, -1), 0), &ui_font_14, 0);
+    s_fw_install = make_button(s_fw, x, 156, w, 46, "Install experimental", fw_install_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(s_fw_install, 0), &ui_font_14, 0);
+    ui_btn_role(s_fw_install, UI_ROLE_DANGER);
+    make_button(s_fw, x, 208, w, 46, "Restore original", fw_restore_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(s_fw, -1), 0), &ui_font_14, 0);
+    make_button(s_fw, x, 260, w, 46, "View diagnostics", fw_diag_cb, NULL);
+    lv_obj_set_style_text_font(lv_obj_get_child(lv_obj_get_child(s_fw, -1), 0), &ui_font_14, 0);
+    make_button(s_fw, x, 312, w, 46, LV_SYMBOL_CLOSE "  Close", close_cb, s_fw);
+    s_fw_diag = make_label(s_fw, &ui_font_14, 12, 420, "");
     lv_obj_set_width(s_fw_diag, SCR_W - 24);
     lv_label_set_long_mode(s_fw_diag, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(s_fw_diag, ui_hex(COL_DIM), 0);
@@ -586,8 +585,8 @@ void ui_bt_indicator_create(lv_obj_t *parent)
 {
     s_ind = lv_label_create(parent);
     lv_label_set_text(s_ind, LV_SYMBOL_BLUETOOTH);
-    lv_obj_set_style_text_font(s_ind, &lv_font_montserrat_16, 0);
-    lv_obj_align(s_ind, LV_ALIGN_TOP_RIGHT, -4, 2);
+    lv_obj_set_style_text_font(s_ind, &ui_font_16, 0);
+    lv_obj_align(s_ind, LV_ALIGN_TOP_RIGHT, -10, (TABBAR_H - 18) / 2); /* status area of the tab bar */
     lv_obj_remove_flag(s_ind, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_ind, LV_OBJ_FLAG_HIDDEN);
 }
@@ -638,7 +637,7 @@ void ui_bt_indicator_refresh(void)
         c = COL_WARN;
         break;
     case BT_ST_READY:
-        c = COL_BLUE;
+        c = COL_ACCENT;
         break;
     default:
         break;

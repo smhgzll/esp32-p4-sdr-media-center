@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SDR7B Remote</title>
+<style>
+:root{--bg:#0a0f18;--panel:#121a27;--line:#24324a;--text:#dde6f0;--dim:#8a97a8;--acc:#7fe3ff;--ok:#6be675;--warn:#ffc857;--bad:#ff6b4a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;position:sticky;top:0;background:var(--bg);z-index:5}
+header h1{font-size:18px;margin:0;color:var(--acc)}
+#hdr{font-size:13px;color:var(--dim)}#hnet{font-size:13px;color:var(--ok)}
+nav{display:flex;gap:4px;padding:8px 12px;overflow-x:auto;border-bottom:1px solid var(--line)}
+nav button{flex:0 0 auto}
+main{max-width:1100px;margin:0 auto;padding:12px 16px 40px}
+section{display:none}section.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.card h3{margin:0 0 8px;font-size:15px;color:var(--acc);font-weight:600}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.grow{flex:1 1 auto}.right{margin-left:auto}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button,select,input{font:inherit;color:var(--text);background:#1b2638;border:1px solid var(--line);border-radius:8px;padding:7px 11px}
+button{cursor:pointer;min-width:40px}button:hover{border-color:var(--acc)}
+button.on,nav button.on{background:#1f4a5c;border-color:var(--acc)}
+input[type=range]{padding:0;width:100%;accent-color:var(--acc)}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
+label{color:var(--dim)}
+#freq{font-size:46px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:1px;color:var(--acc)}
+.unit{font-size:18px;color:var(--dim)}
+.badge{font-size:12px;padding:2px 8px;border-radius:10px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.badge.on{color:var(--ok);border-color:var(--ok)}.badge.warn{color:var(--warn);border-color:var(--warn)}
+.meter{height:10px;background:#1b2638;border-radius:5px;overflow:hidden}
+.meter i{display:block;height:100%;background:linear-gradient(90deg,var(--ok),var(--warn),var(--bad));width:0}
+canvas{width:100%;display:block;background:#05080d}
+#spec{height:200px;border-radius:8px 8px 0 0;cursor:crosshair}#wf{height:170px;border-radius:0 0 8px 8px;cursor:crosshair}
+.dim{color:var(--dim)}.small{font-size:13px}.big2{font-size:24px;font-weight:600}
+.list>div{padding:8px;border-bottom:1px solid var(--line);cursor:pointer}
+.list>div:hover{background:#18253a}.list>div.on{color:var(--ok)}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{color:var(--dim);font-weight:500}tr:hover td{background:#18253a}
+.eq{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;align-items:end;text-align:center}
+.eq input{writing-mode:vertical-lr;direction:rtl;height:150px;width:28px;margin:auto}
+.eq span{font-size:11px;color:var(--dim)}
+#scr{width:100%;border-radius:8px;border:1px solid var(--line);cursor:pointer;touch-action:none;user-select:none}
+#log div{font:13px/1.35 ui-monospace,monospace;border-bottom:1px solid var(--line);padding:3px 0;word-break:break-word}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:14px}
+.kv b{font-weight:normal;color:var(--dim)}
+.radar{height:auto;aspect-ratio:1;border-radius:8px}
+@media(max-width:760px){#freq{font-size:34px}.eq input{height:120px}.cols{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><h1>SDR7B</h1><span id="app" class="badge">-</span><span id="hdr">connecting...</span><span id="hnet" class="right"></span></header>
+<nav id="tabs">
+<button data-t="radio" class="on">Radio</button><button data-t="dab">DAB+</button><button data-t="air">Aircraft</button>
+<button data-t="ship">Ships</button><button data-t="fav">Favourites</button><button data-t="audio">Audio</button>
+<button data-t="bt">Bluetooth</button><button data-t="screen">Screen</button><button data-t="log">Messages</button><button data-t="sys">System</button>
+</nav>
+<main>
+<section id="t-radio" class="on">
+ <div class="card" id="netcard" style="display:none">
+  <div class="row" style="align-items:flex-start;flex-wrap:nowrap"><img id="nart" alt="" style="width:150px;height:150px;object-fit:contain;border-radius:8px;display:none">
+  <div class="grow">
+   <div class="row"><b id="nsrc" class="badge on">AirPlay</b><span id="ncl" class="dim small grow"></span>
+    <button class="mctl" onclick="cmd('mediaprev')">&#9198;</button><button class="mctl" onclick="cmd('mediapp')">&#9199;</button><button class="mctl" onclick="cmd('medianext')">&#9197;</button>
+    <button onclick="cmd('songsave').then(()=>setTimeout(favs,400))">Save song</button><button onclick="cmd('netstop')">Stop</button></div>
+   <div id="ntitle" class="big2"></div>
+   <div class="row dim"><span id="nartist"></span><span id="nalbum" class="small"></span></div>
+   <div class="row"><div class="meter grow"><i id="npos" style="background:var(--acc)"></i></div><span id="ntime" class="small dim"></span></div>
+   <div id="ninfo" class="small dim"></div>
+  </div></div>
+ </div>
+ <div class="card">
+  <div class="row"><span id="freq">-</span><span class="unit">MHz</span><span class="grow"></span>
+   <span id="mode" class="badge">-</span><span id="st" class="badge">STEREO</span><span id="sq" class="badge">SQL</span></div>
+  <div class="row"><div class="meter grow"><i id="sig"></i></div><span id="dbfs" class="small dim" style="min-width:90px;text-align:right">-</span></div>
+  <div class="row"><b id="ps" class="big2"></b><span id="pty" class="badge" style="display:none"></span><span id="pi" class="small dim"></span></div>
+  <div id="rt" class="dim"></div>
+ </div>
+ <div class="card" style="padding:8px">
+  <canvas id="spec" width="1024" height="200"></canvas><canvas id="wf" width="512" height="170"></canvas>
+  <div class="row small dim"><span id="sl">-</span><span class="grow" style="text-align:center" id="hover">click to tune, mouse wheel to step</span><span id="sr">-</span></div>
+ </div>
+ <div class="card">
+  <div class="row"><button onclick="nudge(-1e6)">-1M</button><button onclick="nudge(-1e5)">-100k</button><button onclick="cmd('step',-1)">&laquo; step</button>
+   <input id="fin" class="grow" style="min-width:140px" inputmode="decimal" placeholder="MHz (e.g. 100.5)"><button onclick="tuneIn()">Tune</button>
+   <button onclick="cmd('step',1)">step &raquo;</button><button onclick="nudge(1e5)">+100k</button><button onclick="nudge(1e6)">+1M</button></div>
+  <div class="row" id="modes"></div>
+  <div class="row"><label>Step</label><select id="step"></select><label>Band</label><select id="band"></select></div>
+  <div class="row"><label style="min-width:60px">Gain</label><label><input type="checkbox" id="gauto"> auto</label><input type="range" id="gain" class="grow" min="0" max="500"><span id="gv" class="small" style="min-width:70px">-</span></div>
+  <div class="row"><label style="min-width:60px">Squelch</label><input type="range" id="sql" class="grow" min="-120" max="0"><span id="sqv" class="small" style="min-width:70px">-</span><button onclick="cmd('sql',undefined,undefined,'off')">Off</button></div>
+  <div class="row"><label style="min-width:60px">Volume</label><input type="range" id="vol" class="grow" min="0" max="100"><span id="vv" class="small" style="min-width:70px">-</span><button id="mute">Mute</button></div>
+ </div>
+ <div class="card"><div class="row" id="apps"></div>
+  <div class="row"><button onclick="cmd('favnext',-1)">&lsaquo; Fav</button><button onclick="cmd('favadd',curList).then(()=>setTimeout(favs,400))">+ Favourite</button>
+   <button onclick="cmd('favnext',1)">Fav &rsaquo;</button><button onclick="cmd('songsave').then(()=>setTimeout(favs,400))">Save song</button><span id="favst" class="small dim"></span></div>
+  <div id="rinfo" class="small dim"></div></div>
+</section>
+<section id="t-dab">
+ <div class="card">
+  <div class="row"><div class="grow"><div id="dsv" class="big2">-</div><div id="dens2" class="dim small"></div></div>
+   <span id="dlock" class="badge">LOCK</span><span id="dtype" class="badge"></span><span id="dpty" class="badge"></span></div>
+  <div id="dls" class="row" style="font-size:17px"></div>
+  <div class="row"><span class="small dim" style="min-width:40px">SNR</span><div class="meter grow"><i id="dsnrb"></i></div><span id="dsnr" class="small dim" style="min-width:60px"></span></div>
+  <div id="dinfo" class="small dim"></div>
+  <div class="row"><button id="dstart" onclick="cmd('app',undefined,undefined,'dab')">Start DAB+</button><label>Channel</label><select id="dch"></select>
+   <button onclick="cmd('dabscan').then(()=>setTimeout(dab,5000))">Scan Band III</button><span id="dscan" class="small dim"></span></div>
+ </div>
+ <div class="cols">
+  <div class="card"><h3>Services <span id="dens" class="dim small"></span></h3><div id="dserv" class="list"></div></div>
+  <div class="card"><h3>Ensembles found</h3><div id="dfound" class="list"></div></div>
+ </div>
+</section>
+<section id="t-air">
+ <div class="card"><div class="row"><button id="astart" onclick="cmd('app',undefined,undefined,'adsb')">Start ADS-B</button><span id="ainfo" class="dim small"></span></div></div>
+ <div class="cols">
+  <div class="card"><h3>Aircraft</h3><div style="overflow-x:auto"><table id="atab"></table></div></div>
+  <div class="card"><h3>Radar <span class="dim small" id="arange"></span></h3><canvas id="aradar" class="radar" width="600" height="600"></canvas></div>
+ </div>
+</section>
+<section id="t-ship">
+ <div class="card"><div class="row"><button id="sstart" onclick="cmd('app',undefined,undefined,'ais')">Start AIS</button><span id="sinfo" class="dim small"></span></div></div>
+ <div class="cols">
+  <div class="card"><h3>Vessels</h3><div style="overflow-x:auto"><table id="stab"></table></div></div>
+  <div class="card"><h3>Map <span class="dim small" id="srange"></span></h3><canvas id="sradar" class="radar" width="600" height="600"></canvas></div>
+ </div>
+</section>
+<section id="t-fav">
+ <div class="card">
+  <div class="row"><label>List</label><select id="flist"></select><button onclick="newList()">New list</button><button onclick="renList()">Rename</button><button onclick="delList()">Delete list</button></div>
+  <div class="row"><button onclick="cmd('favadd',curList).then(()=>setTimeout(favs,400))">+ Add what plays</button><span id="fnow" class="small dim grow"></span></div>
+  <div id="fst" class="list"></div>
+ </div>
+ <div class="card">
+  <div class="row"><h3 class="grow" style="margin:0">Saved songs</h3><button onclick="cmd('songsave').then(()=>setTimeout(favs,400))">Save song</button>
+   <button onclick="if(confirm('Delete all saved songs?'))cmd('songclear').then(()=>setTimeout(favs,400))">Clear</button></div>
+  <div class="small dim" id="fnp"></div><div id="fsg" class="list"></div>
+ </div>
+</section>
+<section id="t-audio">
+ <div class="card">
+  <div class="row"><label style="min-width:60px">Volume</label><input type="range" id="vol2" class="grow" min="0" max="100"><span id="vv2" class="small" style="min-width:50px">-</span><button id="mute2">Mute</button></div>
+  <div class="row"><label>Outputs</label><label><input type="checkbox" class="out" value="1"> Speaker</label>
+   <label><input type="checkbox" class="out" value="2"> PCM5102A</label><label><input type="checkbox" class="out" value="4"> Bluetooth</label><span id="act" class="small dim"></span></div>
+  <div id="ainfo2" class="small dim"></div>
+ </div>
+ <div class="card">
+  <div class="row"><h3 style="margin:0">Equaliser</h3><label><input type="checkbox" id="eqon"> on</label><select id="eqp"></select>
+   <label><input type="checkbox" id="eqlim"> limiter</label><span class="grow"></span><span class="small dim" id="eqpre"></span></div>
+  <div class="eq" id="eqb"></div>
+ </div>
+</section>
+<section id="t-bt">
+ <div class="card">
+  <div class="row"><h3 style="margin:0">Bluetooth audio</h3><label><input type="checkbox" id="bton"> on</label><select id="btmode"><option value="0">Standard</option><option value="1">LE Audio</option><option value="2">Classic audio</option></select>
+   <span id="btstate" class="badge"></span></div>
+  <div class="kv" id="btkv"></div>
+  <div class="row"><label style="min-width:60px">Volume</label><input type="range" id="btvol" class="grow" min="0" max="100"><span id="btvv" class="small" style="min-width:50px"></span></div>
+  <div class="row"><button onclick="cmd('btscan').then(()=>setTimeout(bt,7000))">Scan</button><button onclick="cmd('btdisc')">Disconnect</button><button onclick="cmd('btreconnect')">Reconnect</button></div>
+  <div class="small dim">With the experimental C6 firmware, Bluetooth Classic disturbs Wi-Fi scanning.</div>
+ </div>
+ <div class="card"><h3>Devices</h3><div id="btdev" class="list"></div></div>
+</section>
+<section id="t-screen">
+ <div class="card">
+  <div class="row"><button onclick="shot()">Refresh</button><label><input type="checkbox" id="live" checked> live</label>
+   <label>quality</label><select id="sq2"><option>40</option><option selected>60</option><option>80</option></select>
+   <span id="shs" class="small dim"></span><span class="grow"></span>
+   <button onclick="openTab('close')">Close pages</button></div>
+  <div class="row small"><span class="dim">Open:</span>
+   <button onclick="openTab('radio')">Radio</button><button onclick="openTab('dab')">DAB+</button><button onclick="openTab('tv')">TV</button>
+   <button onclick="openTab('aircraft')">Aircraft</button><button onclick="openTab('ships')">Ships</button><button onclick="openTab('settings')">Settings</button>
+   <button onclick="openTab('wifi')">Wi-Fi</button><button onclick="openTab('bt')">Bluetooth</button><button onclick="openTab('eq')">EQ</button><button onclick="openTab('fav')">Favourites</button><button onclick="openTab('net')">Now playing</button></div>
+  <img id="scr" alt="screen" draggable="false">
+  <div class="small dim">Click / tap the picture to touch the display there; hold for a long press.</div>
+ </div>
+</section>
+<section id="t-log"><div class="card"><div class="row"><label>Show</label><select id="lsrc"><option value="">all</option></select><button onclick="$('#log').innerHTML=''">Clear view</button></div><div id="log"></div></div></section>
+<section id="t-sys">
+ <div class="cols">
+ <div class="card"><h3>Display and receiver</h3>
+  <div class="row"><label style="min-width:90px">Brightness</label><input type="range" id="bri" class="grow" min="5" max="100"><span id="bv" class="small" style="min-width:45px">-</span></div>
+  <div class="row"><label style="min-width:90px">Theme</label><select id="theme"></select></div>
+  <div class="row"><label style="min-width:90px">De-emphasis</label><select id="deemph"><option value="50">50 us (Europe / Turkey)</option><option value="75">75 us (Americas)</option></select></div>
+  <div class="row"><label style="min-width:90px">ppm</label><button onclick="ppm(-1)">-</button><span id="ppmv" style="min-width:30px;text-align:center">-</span><button onclick="ppm(1)">+</button>
+   <label><input type="checkbox" id="bias"> Bias-T</label></div>
+ </div>
+ <div class="card"><h3>Network audio</h3>
+  <div class="row"><label><input type="checkbox" id="apon"> AirPlay receiver</label><span class="dim small">iPhone / iPad / Mac</span></div>
+  <div class="row"><label><input type="checkbox" id="dlon"> DLNA renderer</label><span class="dim small">Android, Windows</span></div>
+  <div class="row"><input id="purl" class="grow" placeholder="http://... (internet radio, MP3, AAC, FLAC, WAV)"><button onclick="playUrl()">Play URL</button></div>
+  <div id="pst" class="small dim"></div>
+ </div>
+ </div>
+ <div class="card"><h3>Status</h3><div class="kv" id="info"></div></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
+let S=null,tab='radio',lastSeq=0,busy={},fails=0,lastArt=-1;
+const MODES=['WFM','NFM','AM','USB','LSB'],STEPS=[1000,5000,9000,10000,12500,25000,50000,100000,200000];
+const APPS=[['listen','FM / AM'],['dab','DAB+'],['atv','TV'],['adsb','ADS-B'],['ais','AIS'],['ism','433 MHz']];
+const BANDS=[['FM broadcast + RDS',100000000,'WFM',100000],['Airband 118-137 AM',118100000,'AM',25000],['ACARS 131.725',131725000,'AM',25000],
+ ['APRS 144.800',144800000,'NFM',12500],['2m ham 145 MHz',145500000,'NFM',12500],['ISS SSTV 145.800',145800000,'NFM',12500],
+ ['Marine VHF ch16',156800000,'NFM',25000],['70cm ham 433 MHz',433500000,'NFM',12500],['PMR446',446006250,'NFM',12500],
+ ['CB 27 MHz',27185000,'AM',10000],['Shortwave 31m AM',9500000,'AM',5000],['Mediumwave AM',999000,'AM',9000],
+ ['40m ham LSB',7100000,'LSB',1000],['20m ham USB',14200000,'USB',1000]];
+function cmd(op,a,b,s){let q='op='+op;if(a!==undefined)q+='&a='+a;if(b!==undefined)q+='&b='+b;if(s!==undefined)q+='&s='+encodeURIComponent(s);
+ return fetch('/api/cmd?'+q,{method:'POST'}).then(()=>setTimeout(status,250)).catch(()=>{});}
+async function get(p){const r=await fetch(p,{cache:'no-store'});if(!r.ok)throw r.status;return r.json();}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const mhz=hz=>(hz/1e6).toFixed(hz%1000?4:3);
+const tm=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+function hold(el){el.addEventListener('pointerdown',()=>busy[el.id]=1);el.addEventListener('pointerup',()=>setTimeout(()=>busy[el.id]=0,1200));}
+function slider(id,fn){const el=$(id);hold(el);let t=0;el.addEventListener('input',()=>{const n=Date.now();if(n-t>200){t=n;fn(+el.value);}});el.addEventListener('change',()=>fn(+el.value));}
+function setv(id,v){const el=$(id);if(!busy[el.id]&&document.activeElement!==el)el.value=v;}
+function tuneIn(){const v=parseFloat($('#fin').value.replace(',','.'));if(v>0)cmd('tune',Math.round(v*1e6));$('#fin').value='';}
+$('#fin').addEventListener('keydown',e=>{if(e.key==='Enter')tuneIn();});
+function nudge(d){if(S)cmd('tune',Math.round(S.vfo+d));}
+function ppm(d){if(S)cmd('ppm',S.ppm+d);}
+function openTab(n){cmd('tab',undefined,undefined,n).then(()=>setTimeout(shot,700));}
+function badge(id,on,txt,cls){const e=$(id);e.className='badge'+(on?' '+(cls||'on'):'');if(txt!==undefined)e.textContent=txt;}
+function kv(el,rows){$(el).innerHTML=rows.filter(r=>r).map(([k,v])=>'<b>'+k+'</b><span>'+esc(v)+'</span>').join('');}
+$$('#tabs button').forEach(b=>b.onclick=()=>{$$('#tabs button').forEach(x=>x.classList.toggle('on',x===b));tab=b.dataset.t;
+ $$('section').forEach(s=>s.classList.toggle('on',s.id==='t-'+tab));
+ ({dab:dab,fav:favs,audio:eq,screen:shot,log:log,air:air,ship:ship,bt:bt}[tab]||(()=>{}))();});
+document.addEventListener('keydown',e=>{if(tab!=='radio'||e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;
+ if(e.key==='ArrowRight')cmd('step',1);else if(e.key==='ArrowLeft')cmd('step',-1);else if(e.key==='ArrowUp')nudge(1e5);else if(e.key==='ArrowDown')nudge(-1e5);else return;e.preventDefault();});
+MODES.forEach(m=>{const b=document.createElement('button');b.textContent=m;b.dataset.m=m;b.onclick=()=>cmd('mode',undefined,undefined,m);$('#modes').append(b);});
+STEPS.forEach(s=>{const o=document.createElement('option');o.value=s;o.textContent=s>=1000?(s/1000)+' kHz':s+' Hz';$('#step').append(o);});
+$('#step').onchange=e=>cmd('setstep',e.target.value);
+$('#band').innerHTML='<option value="">presets...</option>'+BANDS.map((b,i)=>'<option value="'+i+'">'+b[0]+'</option>').join('');
+$('#band').onchange=e=>{const b=BANDS[+e.target.value];e.target.value='';if(!b)return;cmd('mode',undefined,undefined,b[2]).then(()=>cmd('setstep',b[3])).then(()=>cmd('tune',b[1]));};
+APPS.forEach(([k,n])=>{const b=document.createElement('button');b.textContent=n;b.dataset.a=k;b.onclick=()=>cmd('app',undefined,undefined,k);$('#apps').append(b);});
+slider('#gain',v=>cmd('gain',v));$('#gauto').onchange=e=>e.target.checked?cmd('gain',undefined,undefined,'auto'):cmd('gain',+$('#gain').value);
+slider('#sql',v=>cmd('sql',v));slider('#vol',v=>cmd('vol',v));slider('#vol2',v=>cmd('vol',v));slider('#bri',v=>cmd('bri',v));slider('#btvol',v=>cmd('btvol',v));
+$('#mute').onclick=$('#mute2').onclick=()=>cmd('mute',S&&S.audio.mute?0:1);
+$$('.out').forEach(c=>c.onchange=()=>{let m=0;$$('.out').forEach(x=>{if(x.checked)m|=+x.value;});if(!m){m=1;$('.out').checked=true;}cmd('out',m);});
+$('#theme').onchange=e=>cmd('theme',e.target.value);$('#deemph').onchange=e=>cmd('deemph',e.target.value);
+$('#bias').onchange=e=>cmd('bias',e.target.checked?1:0);$('#bton').onchange=e=>cmd('bt',e.target.checked?1:0).then(()=>setTimeout(bt,1500));
+$('#btmode').onchange=e=>cmd('btmode',e.target.value).then(()=>setTimeout(bt,1500));
+$('#apon').onchange=e=>cmd('airplay',e.target.checked?1:0);$('#dlon').onchange=e=>cmd('dlna',e.target.checked?1:0);
+$('#dch').onchange=e=>cmd('dabch',e.target.value);
+function playUrl(){const u=$('#purl').value.trim();if(!u)return;fetch('/api/playurl?url='+encodeURIComponent(u),{method:'POST'}).then(r=>r.json()).then(j=>$('#pst').textContent=j.ok?'starting...':'refused: '+j.error);}
+async function status(){
+ try{S=await get('/api/status');fails=0;}catch(e){if(++fails>2)$('#hdr').textContent='offline - retrying';return;}
+ const N=S.net;
+ $('#hdr').textContent=S.status+(S.msg?' - '+S.msg:'')+'  |  '+(S.wifi.ssid?S.wifi.ssid+' '+S.wifi.rssi+' dBm':'');
+ $('#hnet').textContent=N.src?N.src+': '+(N.artist?N.artist+' - ':'')+N.title:'';
+ badge('#app',1,S.app_name);
+ $('#freq').textContent=mhz(S.app==='listen'?S.vfo:S.center);
+ badge('#mode',1,S.mode);badge('#st',S.stereo);badge('#sq',S.sql_open,S.sql<=-150?'SQL off':'SQL');
+ $('#sig').style.width=Math.max(0,Math.min(100,S.dbfs+100))+'%';$('#dbfs').textContent=S.dbfs.toFixed(1)+' dBFS';
+ const R=S.rds||{};$('#ps').textContent=R.ps||'';$('#rt').textContent=R.rt||'';$('#pi').textContent=R.pi?'PI '+R.pi:'';
+ $('#pty').style.display=R.pty?'':'none';$('#pty').textContent='PTY '+R.pty;
+ $$('#modes button').forEach(b=>b.classList.toggle('on',b.dataset.m===S.mode));
+ $$('#apps button').forEach(b=>b.classList.toggle('on',b.dataset.a===S.app));
+ if(document.activeElement!==$('#step'))$('#step').value=S.step;
+ $('#gauto').checked=S.gain_auto;setv('#gain',Math.round(S.gain*10));$('#gv').textContent=S.gain_auto?'auto':S.gain.toFixed(1)+' dB';
+ setv('#sql',Math.max(-120,S.sql));$('#sqv').textContent=S.sql<=-150?'off':S.sql+' dB';
+ for(const i of ['#vol','#vol2'])setv(i,S.audio.vol);$('#vv').textContent=$('#vv2').textContent=S.audio.vol+' %';
+ for(const i of ['#mute','#mute2'])$(i).classList.toggle('on',S.audio.mute);
+ $$('.out').forEach(c=>c.checked=!!(S.audio.outputs&+c.value));
+ const act=['speaker','PCM5102A','Bluetooth'].filter((n,i)=>S.audio.active&(1<<i)).join(', ');
+ $('#act').textContent='playing: '+(act||'-')+(S.audio.fallback?' (BT away)':'');
+ $('#ainfo2').textContent='source: '+(N.src||'radio')+'  |  EQ '+(S.audio.eq?S.audio.eq_preset:'off')+'  |  underruns '+S.audio_under+', overflows '+S.audio_over;
+ setv('#bri',S.bri);$('#bv').textContent=S.bri+' %';
+ if(!$('#theme').options.length&&S.themes)$('#theme').innerHTML=S.themes.map((n,i)=>'<option value="'+i+'">'+esc(n)+'</option>').join('');
+ if(document.activeElement!==$('#theme'))$('#theme').value=S.theme;
+ if(document.activeElement!==$('#deemph'))$('#deemph').value=S.deemph;
+ $('#ppmv').textContent=S.ppm;$('#bias').checked=S.bias;$('#bias').disabled=!S.has_bias;
+ $('#apon').checked=N.airplay;$('#dlon').checked=N.dlna;$('#bton').checked=S.bt.on;
+ if(N.dlna_error)$('#pst').textContent='DLNA: '+N.dlna_error;else if(N.src==='DLNA')$('#pst').textContent=N.format+' - '+N.dlna_state;
+ $('#rinfo').textContent='centre '+mhz(S.center)+' MHz @ '+(S.rate/1e3).toFixed(0)+' kS/s  |  bandwidth '+((S.bw||0)/1e3).toFixed(1)+' kHz  |  DSP '+Math.round(S.load*100)+' % of core 1  |  IQ drops '+S.drops+'  |  '+S.usb.health;
+ $('#netcard').style.display=N.src?'':'none';
+ document.querySelectorAll('.mctl').forEach(b=>b.style.display=N.src&&N.src!=='AirPlay'?'':'none');
+ if(N.src){$('#nsrc').textContent=N.src;$('#ncl').textContent='from '+N.client+(N.playing?'':' - buffering');
+  $('#ntitle').textContent=N.title||(N.playing?'Playing':'Waiting for audio...');$('#nartist').textContent=N.artist;$('#nalbum').textContent=N.album?'  -  '+N.album:'';
+  $('#npos').style.width=(N.dur?Math.min(100,N.pos/N.dur*100):0)+'%';$('#ntime').textContent=N.dur?tm(N.pos)+' / '+tm(N.dur):'';
+  $('#ninfo').textContent='buffer '+N.buffer_ms+' ms'+(N.src==='AirPlay'?'  |  '+S.airplay.codec+', packets '+S.airplay.packets+', lost '+S.airplay.lost+', resent '+S.airplay.resent:'')+(N.src==='DLNA'&&N.format?'  |  '+N.format:'');}
+ if(N.art!==lastArt){lastArt=N.art;const im=$('#nart');if(N.art){im.src='/api/art?g='+N.art;im.style.display='';}else im.style.display='none';}
+ const D=S.dab;$('#dstart').style.display=S.app==='dab'?'none':'';
+ if(!D){$('#dsv').textContent='DAB+ is not running';$('#dens2').textContent='Start DAB+ or Scan Band III';$('#dls').textContent='';$('#dinfo').textContent='';}
+ else{$('#dsv').textContent=D.service||'(choose a service)';$('#dens2').textContent=(D.ensemble||'no ensemble')+'  -  channel '+D.ch;
+  $('#dls').textContent=D.dls;badge('#dlock',D.lock,'LOCK');badge('#dtype',!!D.kbps,D.kbps?(D.dabplus?'DAB+ ':'DAB ')+D.kbps+' kbit/s':'');badge('#dpty',!!D.pty,D.pty||'');
+  $('#dsnrb').style.width=Math.max(0,Math.min(100,D.snr*4))+'%';$('#dsnr').textContent=D.snr.toFixed(1)+' dB';
+  $('#dinfo').textContent='MER '+D.mer.toFixed(1)+' dB  |  offset '+D.foff+' Hz  |  FIB '+D.fib_ok+'/'+D.fib+'  |  AAC '+D.aac_ok+' ok, '+D.aac_err+' errors  |  slides '+D.slides+(D.audio_sync?'':'  |  no audio sync');
+  $('#dscan').textContent=D.scanning?'scanning '+D.scan_ch+'...':'';
+  if(document.activeElement!==$('#dch')&&$('#dch').options.length)$('#dch').value=D.ch_idx;}
+ const U=S.usb,up=S.uptime;
+ kv('#info',[['Firmware',S.version],['Up',Math.floor(up/86400)+' d '+Math.floor(up%86400/3600)+' h '+Math.floor(up%3600/60)+' min'],
+  ['Memory free','internal '+Math.round(S.heap_int/1024)+' KB, PSRAM '+Math.round(S.heap_psram/1024)+' KB'],
+  ['Wi-Fi',S.wifi.ssid+'  '+S.wifi.rssi+' dBm, channel '+S.wifi.ch],['Address',S.wifi.ip+'  (gateway '+S.gw+', MAC '+S.mac+')'],
+  ['Receiver',S.device||'-'],['Status',S.status+' ('+S.app_name+')'+(S.msg?' - '+S.msg:'')],
+  ['Tuner',mhz(S.center)+' MHz, '+U.sps+' of '+U.prog_sps+' S/s ('+U.eff+' %), profile '+U.profile],
+  ['USB stream',U.mb+' MB, '+U.errors+' errors, '+U.overruns+' overruns, '+U.drops+' dropped, samples '+U.smin+'..'+U.smax],
+  ['Signal health',U.health+(U.advice?' - '+U.advice:'')],['DSP load',Math.round(S.load*100)+' % of core 1, IQ drops '+S.drops],
+  ['Audio','underruns '+S.audio_under+', overflows '+S.audio_over],['Decoders','ADS-B '+S.adsb_frames+' frames, AIS '+S.ais_frames+' frames, 433 MHz '+S.ism_bursts+' bursts'],
+  ['Bluetooth',S.bt.on?S.bt.state+(S.bt.device?' - '+S.bt.device:''):'off'],['AirPlay',S.airplay.packets+' packets, '+S.airplay.lost+' lost, '+S.airplay.resent+' resent']]);
+}
+const cv=$('#spec'),cx=cv.getContext('2d'),wf=$('#wf'),wx=wf.getContext('2d');let SP=null,wlo=-90,whi=-30;
+function heat(v){v=Math.max(0,Math.min(1,v));const s=[[0,0,20],[0,40,120],[0,160,200],[240,220,60],[255,80,30],[255,255,255]];
+ const p=v*(s.length-1),i=Math.min(s.length-2,Math.floor(p)),f=p-i;return s[i].map((c,k)=>c+(s[i+1][k]-c)*f);}
+async function spec(){if(tab!=='radio'||document.hidden)return;try{SP=await get('/api/spectrum');}catch(e){return;}draw();}
+function niceStep(span){const r=span/8,p=Math.pow(10,Math.floor(Math.log10(r)));for(const m of [1,2,2.5,5,10])if(m*p>=r)return m*p;return 10*p;}
+function draw(){const w=cv.width,h=cv.height,d=SP.db,n=d.length;cx.fillStyle='#05080d';cx.fillRect(0,0,w,h);
+ const valid=d.filter(v=>v>-199);if(!valid.length||!SP.rate)return;
+ let lo=Math.min(...valid),hi=Math.max(...valid);lo=Math.min(lo,hi-30)-5;hi+=5;wlo+=(lo-wlo)*0.2;whi+=(hi-whi)*0.2;
+ const span=SP.rate,f0=SP.center-span/2,st=niceStep(span);cx.font='13px system-ui';cx.fillStyle='#8a97a8';cx.lineWidth=1;
+ for(let f=Math.ceil(f0/st)*st;f<f0+span;f+=st){const x=(f-f0)/span*w;cx.strokeStyle='#1c2738';cx.beginPath();cx.moveTo(x,0);cx.lineTo(x,h);cx.stroke();cx.fillText(mhz(f),x+3,h-5);}
+ for(let i=1;i<4;i++){const y=h*i/4;cx.strokeStyle='#1c2738';cx.beginPath();cx.moveTo(0,y);cx.lineTo(w,y);cx.stroke();cx.fillText((whi-(whi-wlo)*i/4).toFixed(0)+' dB',4,y-3);}
+ if(S&&S.app==='listen'){const x=(S.vfo-f0)/span*w,bw=(S.bw||0)/span*w;cx.fillStyle='rgba(255,200,87,.12)';cx.fillRect(x-bw/2,0,bw,h);
+  cx.strokeStyle='#ffc857';cx.beginPath();cx.moveTo(x,0);cx.lineTo(x,h);cx.stroke();}
+ cx.beginPath();for(let i=0;i<n;i++){const x=i*w/(n-1),y=h-(d[i]-wlo)/(whi-wlo)*h;i?cx.lineTo(x,y):cx.moveTo(x,y);}
+ cx.strokeStyle='#7fe3ff';cx.lineWidth=2;cx.stroke();cx.lineWidth=1;cx.lineTo(w,h);cx.lineTo(0,h);cx.fillStyle='rgba(127,227,255,.10)';cx.fill();
+ wx.drawImage(wf,0,0,wf.width,wf.height-1,0,1,wf.width,wf.height-1);
+ const row=wx.createImageData(wf.width,1);for(let x=0;x<wf.width;x++){const v=d[Math.floor(x*n/wf.width)];const c=heat((v-wlo)/(whi-wlo));row.data.set([c[0],c[1],c[2],255],x*4);}
+ wx.putImageData(row,0,0);
+ $('#sl').textContent=mhz(f0)+' MHz';$('#sr').textContent=mhz(f0+span)+' MHz';}
+function freqAt(e,el){if(!SP)return 0;const r=el.getBoundingClientRect();return SP.center+((e.clientX-r.left)/r.width-.5)*SP.rate;}
+for(const el of [cv,wf]){
+ el.onclick=e=>{if(!S||!SP)return;const st=S.step||1000;cmd('tune',Math.round(freqAt(e,el)/st)*st);};
+ el.onmousemove=e=>{if(SP)$('#hover').textContent=mhz(Math.round(freqAt(e,el)/1000)*1000)+' MHz';};
+ el.onwheel=e=>{e.preventDefault();cmd('step',e.deltaY<0?1:-1);};}
+async function dab(){let D;try{D=await get('/api/dab');}catch(e){return;}
+ if(!$('#dch').options.length)D.channels.forEach((c,i)=>{const o=document.createElement('option');o.value=i;o.textContent=c;$('#dch').append(o);});
+ $('#dch').value=D.ch_idx;
+ $('#dfound').innerHTML=D.found.length?'':'<div class="dim">none yet - Scan Band III</div>';
+ D.found.forEach(f=>{const e=document.createElement('div');e.textContent=f.ch+'   '+f.label;e.classList.toggle('on',f.idx===D.ch_idx);e.onclick=()=>cmd('dabch',f.idx).then(()=>setTimeout(dab,3000));$('#dfound').append(e);});
+ $('#dens').textContent=D.ensemble?'- '+D.ensemble:'';$('#dserv').innerHTML=D.services.length?'':'<div class="dim">no ensemble on this channel (yet)</div>';
+ D.services.forEach(s=>{const e=document.createElement('div');e.innerHTML='<b>'+esc(s.label)+'</b> <span class="small dim">'+(s.dabplus?'DAB+':'DAB')+' '+s.kbps+' kbit/s  '+esc(s.pty)+'</span>';e.classList.toggle('on',s.playing);
+  e.onclick=()=>cmd('dabplay',s.sid).then(()=>setTimeout(dab,800));$('#dserv').append(e);});}
+function dist(lat1,lon1,lat2,lon2){const r=Math.PI/180,a=Math.sin((lat2-lat1)*r/2)**2+Math.cos(lat1*r)*Math.cos(lat2*r)*Math.sin((lon2-lon1)*r/2)**2;return 12742*Math.asin(Math.sqrt(a));}
+function bearing(lat1,lon1,lat2,lon2){const r=Math.PI/180,y=Math.sin((lon2-lon1)*r)*Math.cos(lat2*r),x=Math.cos(lat1*r)*Math.sin(lat2*r)-Math.sin(lat1*r)*Math.cos(lat2*r)*Math.cos((lon2-lon1)*r);return Math.atan2(y,x);}
+function radar(id,home,items,label,rangeEl){const c=$(id),g=c.getContext('2d'),W=c.width,H=c.height,cxr=W/2,cyr=H/2;g.fillStyle='#05080d';g.fillRect(0,0,W,H);
+ g.font='14px system-ui';if(!home){g.fillStyle='#8a97a8';g.fillText('Set "My location" in Settings for the map',20,H/2);$(rangeEl).textContent='';return;}
+ const pts=items.filter(i=>i.lat!==undefined).map(i=>Object.assign({},i,{d:dist(home.lat,home.lon,i.lat,i.lon),b:bearing(home.lat,home.lon,i.lat,i.lon)}));
+ let R=Math.max(10,...pts.map(p=>p.d))*1.1;const st=niceStep(R/2);R=Math.ceil(R/st)*st;$(rangeEl).textContent='rings every '+st+' km';
+ g.strokeStyle='#1c2738';for(let r=st;r<=R;r+=st){g.beginPath();g.arc(cxr,cyr,r/R*(W/2-10),0,7);g.stroke();}
+ g.beginPath();g.moveTo(cxr,10);g.lineTo(cxr,H-10);g.moveTo(10,cyr);g.lineTo(W-10,cyr);g.stroke();
+ g.fillStyle='#ffc857';g.beginPath();g.arc(cxr,cyr,4,0,7);g.fill();
+ pts.forEach(p=>{const rr=p.d/R*(W/2-10),x=cxr+rr*Math.sin(p.b),y=cyr-rr*Math.cos(p.b);g.fillStyle='#7fe3ff';g.beginPath();g.arc(x,y,4,0,7);g.fill();
+  if(p.dir!==undefined){const a=p.dir*Math.PI/180;g.strokeStyle='#7fe3ff';g.beginPath();g.moveTo(x,y);g.lineTo(x+14*Math.sin(a),y-14*Math.cos(a));g.stroke();}
+  g.fillStyle='#dde6f0';g.fillText(label(p),x+6,y-6);});}
+function table(id,cols,rows){$(id).innerHTML='<tr>'+cols.map(c=>'<th>'+c[0]+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+cols.map(c=>{const v=c[1](r);return '<td>'+esc(v===undefined||v===null?'':v)+'</td>';}).join('')+'</tr>').join('');}
+async function air(){let A;try{A=await get('/api/adsb');}catch(e){return;}
+ $('#astart').style.display=A.running?'none':'';const home=A.lat!==undefined?{lat:A.lat,lon:A.lon}:null;
+ A.list.forEach(a=>{a.dist=home&&a.lat!==undefined?dist(home.lat,home.lon,a.lat,a.lon):undefined;a.dir=a.trk;});
+ A.list.sort((a,b)=>(a.dist===undefined?1e9:a.dist)-(b.dist===undefined?1e9:b.dist));
+ $('#ainfo').textContent=(A.running?'receiving on 1090 MHz':'ADS-B is not running')+'  |  '+A.list.length+' aircraft';
+ table('#atab',[['ICAO',a=>a.icao],['Call',a=>a.call],['Alt ft',a=>a.alt],['Spd kt',a=>a.spd],['Trk',a=>a.trk],['V/S',a=>a.vs],['Dist km',a=>a.dist!==undefined?a.dist.toFixed(1):''],['Msgs',a=>a.msgs],['Age s',a=>a.age]],A.list);
+ radar('#aradar',home,A.list,p=>(p.call||p.icao)+(p.alt!==undefined?' FL'+Math.round(p.alt/100):''),'#arange');}
+async function ship(){let V;try{V=await get('/api/ais');}catch(e){return;}
+ $('#sstart').style.display=V.running?'none':'';const home=V.lat!==undefined?{lat:V.lat,lon:V.lon}:null;
+ V.list.forEach(v=>{v.dist=home&&v.lat!==undefined?dist(home.lat,home.lon,v.lat,v.lon):undefined;v.dir=v.cog;});
+ V.list.sort((a,b)=>(a.dist===undefined?1e9:a.dist)-(b.dist===undefined?1e9:b.dist));
+ $('#sinfo').textContent=(V.running?'receiving 161.975 / 162.025 MHz':'AIS is not running')+'  |  '+V.list.length+' vessels';
+ table('#stab',[['MMSI',v=>v.mmsi],['Name',v=>v.name],['Call',v=>v.call],['Type',v=>v.type||''],['SOG kt',v=>v.sog],['COG',v=>v.cog],['Dist km',v=>v.dist!==undefined?v.dist.toFixed(1):''],['Dest',v=>v.dest],['Msgs',v=>v.msgs],['Age s',v=>v.age]],V.list);
+ radar('#sradar',home,V.list,p=>p.name||String(p.mmsi),'#srange');}
+async function bt(){let B;try{B=await get('/api/bt');}catch(e){return;}
+ $('#bton').checked=B.on;if(document.activeElement!==$('#btmode'))$('#btmode').value=B.mode;badge('#btstate',B.on,B.on?B.state:'off',B.state==='streaming'?'on':'warn');
+ setv('#btvol',B.volume);$('#btvv').textContent=B.volume+' %';
+ kv('#btkv',[['Device',B.device||'-'],B.codec&&['Codec',B.codec+' '+B.kbps+' kbit/s '+B.codec_cfg],B.battery>=0&&['Battery',B.battery+' %'],B.rssi&&['Signal',B.rssi+' dBm'],
+  ['C6 firmware',(B.c6||'?')+'  (LE Audio '+(B.le?'yes':'no')+', Classic '+(B.classic?'yes':'no')+')'],B.msg&&['Last',B.msg]]);
+ const L=$('#btdev');L.innerHTML=B.devices.length?'':'<div class="dim">no devices - put yours in pairing mode and Scan</div>';
+ B.devices.forEach(d=>{const e=document.createElement('div');e.innerHTML='<b>'+esc(d.name)+'</b> <span class="small dim">'+esc(d.via)+(d.rssi?', '+d.rssi+' dBm':'')+(d.bonded?', saved':'')+(d.usable?'':', not usable')+'</span>'+(d.connected?' <span class="badge on">connected</span>':'');
+  e.classList.toggle('on',d.connected);e.onclick=()=>{if(!d.connected&&confirm('Connect '+d.name+'?'))cmd('btconnect',d.i).then(()=>setTimeout(bt,4000));};L.append(e);});}
+let EQ=null;
+async function eq(){try{EQ=await get('/api/eq');}catch(e){return;}
+ if(!$('#eqp').options.length){$('#eqp').innerHTML='<option value="-1">Custom</option>'+EQ.presets.map((p,i)=>'<option value="'+i+'">'+esc(p)+'</option>').join('');
+  EQ.hz.forEach((hz,i)=>{const d=document.createElement('div');d.innerHTML='<span id="eg'+i+'"></span><input type="range" id="eb'+i+'" min="-120" max="120" step="5"><span>'+(hz>=1000?hz/1000+'k':hz)+'</span>';$('#eqb').append(d);
+   const el=d.querySelector('input');hold(el);el.onchange=()=>cmd('eqband',i,+el.value).then(()=>setTimeout(eq,300));});}
+ $('#eqon').checked=EQ.on;$('#eqlim').checked=EQ.limiter;$('#eqp').value=EQ.preset;$('#eqpre').textContent=EQ.auto_preamp?'auto preamp':'preamp '+EQ.preamp+' dB';
+ EQ.gain.forEach((g,i)=>{setv('#eb'+i,Math.round(g*10));$('#eg'+i).textContent=(g>0?'+':'')+g.toFixed(1);});}
+$('#eqon').onchange=e=>cmd('eq',e.target.checked?1:0).then(()=>setTimeout(eq,300));
+$('#eqlim').onchange=e=>cmd('eqlimiter',e.target.checked?1:0).then(()=>setTimeout(eq,300));
+$('#eqp').onchange=e=>{if(+e.target.value>=0)cmd('eqpreset',e.target.value).then(()=>setTimeout(eq,300));};
+let F=null,curList=0;
+async function favs(){try{F=await get('/api/favs');}catch(e){return;}
+ const sel=$('#flist');if(!F.lists.some(l=>l.i===curList))curList=0;
+ sel.innerHTML=F.lists.map(l=>'<option value="'+l.i+'">'+esc(l.name)+'</option>').join('');sel.value=curList;
+ $('#fnow').textContent=F.now_station?'playing: '+F.now_station+(F.current>=0?' (in favourites)':''):'';
+ $('#favst').textContent=F.current>=0?'in favourites':'';
+ const st=$('#fst');st.innerHTML='';const mine=F.stations.filter(x=>x.list===curList);
+ if(!mine.length)st.innerHTML='<div class="dim">empty - tune to a station and press + Add what plays</div>';
+ mine.forEach(x=>{const d=document.createElement('div');d.className='row';d.classList.toggle('on',x.i===F.current);
+  d.innerHTML='<span class="grow"><b>'+esc(x.name)+'</b> <span class="small dim">'+esc(x.where)+'</span></span>';
+  const bt2=(t,f)=>{const b=document.createElement('button');b.textContent=t;b.onclick=ev=>{ev.stopPropagation();f();};d.append(b);};
+  bt2('▲',()=>cmd('favmove',x.i,-1).then(()=>setTimeout(favs,300)));bt2('▼',()=>cmd('favmove',x.i,1).then(()=>setTimeout(favs,300)));
+  bt2('Rename',()=>{const n=prompt('Name',x.name);if(n)cmd('favren',x.i,undefined,n).then(()=>setTimeout(favs,300));});
+  if(F.lists.length>1)bt2('Move',()=>{const n=prompt('Move to list: '+F.lists.map(l=>l.i+' = '+l.name).join(', '),'');if(n!==null&&n!=='')cmd('favsetlist',x.i,+n).then(()=>setTimeout(favs,300));});
+  bt2('Delete',()=>{if(confirm('Delete '+x.name+'?'))cmd('favdel',x.i).then(()=>setTimeout(favs,300));});
+  d.onclick=()=>cmd('favplay',x.i).then(()=>setTimeout(favs,800));st.append(d);});
+ $('#fnp').textContent=F.now?'now: '+F.now:'no title from the station right now';
+ const sg=$('#fsg');sg.innerHTML=F.songs.length?'':'<div class="dim">no songs saved yet</div>';
+ F.songs.forEach(x=>{const d=document.createElement('div');d.className='row';const w=x.when?new Date(x.when*1000).toLocaleString():'';
+  d.innerHTML='<span class="grow">'+esc(x.text)+'<br><span class="small dim">'+esc(x.station)+(w?'  -  '+w:'')+'</span></span>';
+  const b=document.createElement('button');b.textContent='Delete';b.onclick=()=>cmd('songdel',x.i).then(()=>setTimeout(favs,300));d.append(b);sg.append(d);});}
+$('#flist').onchange=e=>{curList=+e.target.value;favs();};
+function newList(){const n=prompt('New list name');if(n)cmd('favlist',undefined,undefined,n).then(()=>setTimeout(favs,300));}
+function renList(){const l=F&&F.lists.find(x=>x.i===curList);const n=prompt('List name',l?l.name:'');if(n)cmd('favlistren',curList,undefined,n).then(()=>setTimeout(favs,300));}
+function delList(){if(curList===0){alert('The first list stays.');return;}if(confirm('Delete this list? Its stations move to the first list.'))cmd('favlistdel',curList).then(()=>{curList=0;setTimeout(favs,300);});}
+let shotBusy=false,downAt=0,useBmp=false;
+function shot(){if(shotBusy)return;shotBusy=true;const t=Date.now(),i=$('#scr');
+ i.onload=()=>{shotBusy=false;$('#shs').textContent=(Date.now()-t)+' ms'+(useBmp?' (BMP)':'');};
+ i.onerror=()=>{shotBusy=false;if(!useBmp){useBmp=true;shot();}else $('#shs').textContent='failed';};
+ i.src=(useBmp?'/api/screen.bmp?top=0':'/api/screen.jpg?q='+$('#sq2').value)+'&t='+t;}
+setInterval(()=>{if(tab==='screen'&&$('#live').checked&&!document.hidden)shot();},800);
+const scr=$('#scr');
+scr.addEventListener('pointerdown',e=>{downAt=Date.now();e.preventDefault();});
+scr.addEventListener('pointerup',e=>{const r=scr.getBoundingClientRect(),x=Math.round((e.clientX-r.left)/r.width*1024),y=Math.round((e.clientY-r.top)/r.height*600);
+ const h=Math.min(2500,Math.max(60,Date.now()-downAt));fetch('/api/touch?x='+x+'&y='+y+'&hold='+h,{method:'POST'}).then(()=>setTimeout(shot,h+250));});
+const seen=new Set();
+async function log(){let L;try{L=await get('/api/log?after='+lastSeq);}catch(e){return;}
+ const f=$('#lsrc').value;
+ L.forEach(m=>{lastSeq=m.seq;if(!seen.has(m.src)){seen.add(m.src);const o=document.createElement('option');o.value=o.textContent=m.src;$('#lsrc').append(o);}
+  const d=document.createElement('div');d.dataset.src=m.src;d.textContent=m.t+' s  ['+m.src+']  '+m.text;d.style.display=f&&f!==m.src?'none':'';$('#log').prepend(d);});
+ while($('#log').children.length>400)$('#log').lastChild.remove();}
+$('#lsrc').onchange=e=>$$('#log div').forEach(d=>d.style.display=e.target.value&&e.target.value!==d.dataset.src?'none':'');
+setInterval(()=>{if(!document.hidden)status();},1000);setInterval(spec,250);
+setInterval(()=>{if(document.hidden)return;if(tab==='log')log();if(tab==='air')air();if(tab==='ship')ship();if(tab==='bt')bt();},2000);
+setInterval(()=>{if(tab==='dab'&&!document.hidden)dab();},4000);
+setInterval(()=>{if((tab==='fav'||tab==='radio')&&!document.hidden)favs();},5000);
+status();dab();favs();
+</script>
+</body>
+</html>

@@ -10,6 +10,24 @@ No PC, phone or network needed.
 
 ## What's new
 
+- **Media centre** (MEDIA tab, new, **partly tested on the board**: an Audio CD, MP3s from a data CD and web radio
+  play):
+  - **Audio CD** from a USB CD/DVD drive: track list, CD-TEXT, gapless playback, shuffle, repeat, eject, read
+    speed, de-emphasis. With Wi-Fi it also looks up the album and its cover on MusicBrainz / Cover Art Archive.
+  - **Music files** from a USB stick, the microSD card or a data CD: WAV, AIFF, FLAC, MP3, AAC (ADTS) and M3U
+    playlists, with tags, cover art, gapless MP3, shuffle, repeat and resume.
+  - **World radio** (needs Wi-Fi): about 23 000 internet radio stations from
+    [radio-browser.info](https://www.radio-browser.info) on a world map drawn on the board. Stations close together
+    form one bubble with their number. Tap a bubble to zoom in on it and tap a station to play it. The side panel
+    lists the stations in view, the most listened first, or all countries by number of stations. The list is kept on
+    the microSD card: the first download takes about 5 minutes, after that it loads in seconds.
+  - **My list:** your own stations from `webradio.m3u` on the microSD card. Streams play over http and https: MP3,
+    AAC and FLAC.
+  - **Player & queue** page: cover, level meters, spectrum or a spinning disc on the left, the queue on the right.
+    Meters and spectrum come from the real audio and can use the whole width.
+  - The existing AirPlay and DLNA receivers are cards on the same tab ([sdr7b/docs/NETWORK.md](sdr7b/docs/NETWORK.md)).
+  - What is not there yet (M4A, OGG/Opus, ripping, SMB, podcasts, video, photos, Bluetooth input) is listed in
+    [sdr7b/docs/MEDIA.md](sdr7b/docs/MEDIA.md).
 - **Analog TV** (TV tab):
   - PAL, SECAM and NTSC in monochrome, with a channel scan and stored channels.
   - A canceller for interfering carriers inside the channel. On the board, UHF 48 locks at 25 frames/s.
@@ -42,19 +60,21 @@ No PC, phone or network needed.
 | **TV** | **Analog TV** (PAL B/G, I, D/K, SECAM, NTSC; monochrome). Live picture with sync recovery and interlace, fullscreen, signal-based channel scan with stored and named channels, TV sound (one at a time), snapshots. Details in [sdr7b/docs/ATV.md](sdr7b/docs/ATV.md). |
 | **AIRCRAFT** | ADS-B (1090 MHz) table and radar view, with distance if you set your location. |
 | **SHIPS** | AIS (161.975 / 162.025 MHz) vessel list. |
+| **MEDIA** | Audio CD (USB drive), music files (USB stick, microSD, data CD), web radio with a world map of stations, AirPlay and DLNA in one place, with a shared Now Playing panel, a player & queue page, EQ, outputs and volume. Audio CD, MP3s from a data CD and web radio tried on the board, the rest not yet. Details in [sdr7b/docs/MEDIA.md](sdr7b/docs/MEDIA.md). |
 | **MESSAGES** | Decoded RDS, APRS, POCSAG, ACARS and system messages, with filters. |
 | **433** | 433.92 MHz ISM monitor (remotes, weather sensors). |
 | **SSTV** | Slow-scan TV pictures from the **on-board microphones** or from the radio audio (e.g. ISS on 145.800 MHz). Automatic mode detection (VIS), slant correction, saves to microSD. |
-| **SETTINGS** | Brightness, **colour themes** (Blue, Warm, Night with little blue light, Red night, Amber), **audio output (speaker / PCM5102A / Bluetooth, any combination)**, **10-band equaliser** for every source, **Bluetooth audio** (experimental), frequency correction, FM de-emphasis, bias-T, your location, USB device info (incl. declared power draw), system status. |
+| **SETTINGS** | Brightness, **themes** (Graphite, Nord, Mocha, Tokyo Night, Night with little blue light, Red night), **audio output (speaker / PCM5102A / Bluetooth, any combination)**, **10-band equaliser** for every source, **Bluetooth audio** (experimental), frequency correction, FM de-emphasis, bias-T, your location, USB device info (incl. declared power draw), system status. |
 
 More:
 
 - **External DAC:** optional PCM5102A I2S DAC for real stereo line/headphone output, next to
   the built-in speaker. See [Connecting a PCM5102A DAC](#connecting-a-pcm5102a-dac).
-- **Bluetooth audio (experimental, not yet verified on the board):** LE Audio earbuds and
-  Bluetooth Classic (A2DP) headphones and speakers through the board's own ESP32-C6, for every
-  radio mode. It needs experimental ESP32-C6 firmware, which the firmware carries but installs
-  only on your request after safety checks. See
+- **Bluetooth audio (experimental):** LE Audio earbuds and Bluetooth Classic (A2DP) headphones
+  and speakers through the board's own ESP32-C6, for every source. Tested on the board with
+  Classic A2DP earbuds; LE Audio has not been tried with a device. It needs experimental
+  ESP32-C6 firmware, which the firmware carries but installs only on your request after safety
+  checks. See
   [Bluetooth headphones and speakers](#bluetooth-headphones-and-speakers-experimental).
 - **SSTV modes:** Martin M1/M2, Scottie S1/S2/DX, Robot 36/72, PD 50/90/120/160/180/240/290.
 - **Settings are saved** across power cycles. The volume always starts at 5 %.
@@ -320,6 +340,7 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
 | `step 12500` | tuning step (Hz) |
 | `ppm 2` | frequency correction |
 | `bias on` / `bias off` | bias-T: puts 4.5 V on the antenna cable, active antennas only |
+| `rtlagc auto\|on\|off` | RTL2832 digital AGC; `auto` (default) turns it on only below 24 MHz (direct sampling) |
 | `app listen\|adsb\|ais\|ism\|dab\|atv` | give the tuner to a decoder |
 | `dab 12C`, `dabscan`, `dabls`, `dabplay <sid>` | DAB+ channel, scan, list, play |
 | `atv start`, `atv scan [vhf\|uhf\|<MHz> <MHz>]`, `atv ch 32`, `atv freq 559.25` | analog TV; `atv help` lists the rest |
@@ -335,10 +356,15 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
 | `bt connect-addr AA:BB:CC:DD:EE:FF` | connect a Classic headset by its address when the scan does not find it |
 | `eq`, `eq on\|off`, `eq preset <n>`, `eq band <0-9> <dB>`, `eq preamp auto\|<dB>`, `eq bench` | equaliser |
 | `bri 60` | screen brightness % |
-| `tab radio\|dab\|tv\|...\|eq\|bt\|perf\|close`, `shot` | switch tab / open or close a page, screenshot (used for the gallery) |
-| `theme blue\|warm\|night\|red\|amber` | colour theme |
+| `tab radio\|dab\|tv\|media\|...\|eq\|bt\|perf\|cd\|player\|files\|webradio\|queue\|meters\|spectrum\|radiomap\|close`, `shot` | switch tab / open or close a page, screenshot (used for the gallery) |
+| `theme graphite\|nord\|mocha\|tokyo\|night\|red` | theme |
+| `media sources`, `media ls /usb`, `media play <file\|folder\|list.m3u>`, `media pause\|next\|prev\|stop`, `media goto <n>`, `media radio <n>` | music files and web radio; `media help` lists the rest |
+| `cd info`, `cd toc`, `cd play [n]`, `cd eject`, `cd speed 4`, `cd deemph auto`, `cd lookup` | Audio CD; `cd help` lists the rest |
+| `rmap`, `rmap load`, `rmap update` | World radio station list: status, load (from the card if it is there), download again |
+| `audio`, `audio samplerate`, `audio bitperfect` | what the output is playing and at which rate |
 | `usb` | connected USB devices |
 | `s` | full status |
+| `mem` | internal heap regions and the DMA-capable blocks in use, by size |
 | `usbreset` | clear the driver's USB safe mode, then press RESET |
 
 ## Status and known limits
@@ -348,6 +374,16 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
 - **Tested with simulated signals:** ADS-B, AIS, APRS, POCSAG, ACARS, 433 MHz and SSTV.
   Real-world tuning may still be needed. Reports are welcome.
 - **The rev1 image** is built but has not been tested on a rev1 board.
+- **Media centre (MEDIA tab):** tested on a PC (CD play logic, tag and PCM parsers, filters, meters, station list
+  parser, world map: 869 checks) and partly on the board:
+  - An Audio CD and MP3s from a data CD play from an ASUS USB DVD writer.
+  - World radio: the station list loads (23 206 stations) and MP3 and AAC stations play over http and https. The map
+    was driven from the serial console; tapping and dragging it by hand is not tried yet.
+  - USB sticks, the microSD card as a music source, other file formats, MusicBrainz and USB hubs are not tried yet.
+  - Output is always resampled to 48 kHz, so it is **not bit-perfect**.
+- **Wi-Fi is slow:** through the board's ESP32-C6, downloads reach about 110-140 KB/s even from a PC on the same
+  network, and 50-70 KB/s from radio-browser. That is plenty for radio streams, but the first download of the world
+  radio list (about 15 MB) takes about 5 minutes. The cause is not found yet.
 - **Analog TV:** received on the board from real transmitters (UHF 48 and 23, PAL B/G): full
   lock, 25 frames/s decoded, interference cancelled. The TV decoder uses most of a CPU core
   at 2.4 MS/s, so higher sample rates (more detail) do not keep up.
@@ -363,6 +399,16 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
     - After the board restarts, the earbuds may not accept a reconnect until they are taken out of the case
       again.
     - LE Audio has not been tried with a device.
+- **AM below 24 MHz (long, medium and short wave):** the RTL-SDR's tuner starts at about 24 MHz. Below that a
+  Blog V3 (or Nooelec v5) samples the antenna directly with its 8-bit converter: no tuner, no amplifier, no
+  filter. The board turns on the RTL2832's digital AGC there (the gain reads "HF auto"). Expect:
+  - **A long wire is needed** - 10 m or more, outdoors if possible. The small whip or dipole of an RTL-SDR kit
+    hears nothing on medium wave. Tested on the board with the kit antenna: no medium- or short-wave station,
+    only the board's own interference (lines every 40-60 kHz). A pocket radio with a ferrite rod does much better
+    on medium wave.
+  - **FM stations can show up on HF** without a low-pass or FM band-stop filter: the 28.8 MHz converter folds
+    88-108 MHz onto HF, and between 24 and about 30 MHz the tuner itself picks FM up on its harmonics.
+  - A Blog V4 has a real HF upconverter and works much better below 24 MHz.
 - **Not supported:** old DAB (MP2) stations; only DAB+ is decoded.
 - **One task at a time:** with one dongle, only one band can be received.
 - **Power and hot-plugging:** plugging the dongle in while the board runs from a weak USB port
@@ -373,9 +419,10 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
 ## Project layout
 
 ```
-sdr7b/      firmware (ESP-IDF project): sources in main/, FAAD2 and the Bluetooth stacks in
-            components/, the experimental C6 image in bt_c6/, host tests in tests/host/.
-            See sdr7b/README.md for developer notes.
+sdr7b/      firmware (ESP-IDF project): sources in main/, FAAD2, the Bluetooth stacks, the
+            CD drive driver and the MP3 / FLAC decoders in components/, the experimental C6
+            image in bt_c6/, host tests in tests/host/, the world map generator in tools/,
+            detailed docs in docs/. See sdr7b/README.md for developer notes.
 release/    ready-to-flash images
 gallery/    photos and video
 ```
@@ -398,6 +445,19 @@ This project stands on the work of others. Thank you!
   sdr7b's changes listed are in `sdr7b/components/` (`PATCHES*.md`) and `sdr7b/bt_c6/`.
 - **[esp-hosted-mcu](https://github.com/espressif/esp-hosted-mcu)** (Espressif, Apache-2.0)
   and **[liblc3](https://github.com/google/liblc3)** v1.1.3 (Google, Apache-2.0).
+- **Media centre:**
+  - [esp_usb_host_atapi](https://github.com/kilrah/esp_usb_host_atapi) by Andre Bernet: the USB CD/DVD drive driver
+    (Apache-2.0; a copy with sdr7b's changes is in `sdr7b/components/esp_usb_host_atapi`).
+  - The drive handling follows his [esp32_usb_cd_player](https://github.com/kilrah/esp32_usb_cd_player) (Unlicense
+    or CC0-1.0).
+  - [minimp3](https://github.com/lieff/minimp3) (CC0-1.0) and [dr_flac](https://github.com/mackron/dr_libs)
+    (public domain or MIT-0) decode MP3 and FLAC.
+  - [MusicBrainz](https://musicbrainz.org) and [Cover Art Archive](https://coverartarchive.org) provide the CD
+    album data and covers.
+  - [radio-browser.info](https://www.radio-browser.info) is the community directory behind World radio. The station
+    list is fetched at run time and is not part of this repository.
+  - [Natural Earth](https://www.naturalearthdata.com) (public domain) provides the land and borders of the world map
+    (`sdr7b/main/worldmap.bin`, made by `sdr7b/tools/gen_worldmap.py`).
 - **[LVGL](https://lvgl.io)**: graphics library (MIT).
 - **[Waveshare](https://www.waveshare.com)**: the board and its
   [BSP](https://components.espressif.com/components/waveshare/esp32_p4_wifi6_touch_lcd_7b)

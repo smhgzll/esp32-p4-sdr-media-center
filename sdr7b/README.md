@@ -11,7 +11,7 @@ This file is for people who want to change the code.
 | `radio.c` | owns the esp_rtl_sdr driver: start/retune/gain, IQ block pool, DSP task, apps (listen / ADS-B / AIS / ISM / DAB), DAB scan, settings in NVS |
 | `dsp.c`, `dsp_util.c` | NCO, decimating FIRs, WFM (+ stereo PLL), NFM, AM, SSB, spectrum FFT |
 | `audio_out.c` | audio router: converts once, stereo ring for the ES8311 speaker and the optional PCM5102A (second I2S), copy into the Bluetooth queue; output set and fallback from `audio_route.c` |
-| `ui_theme.c` | colour themes: every UI colour (`ui_hex`, `ui_palette_main`, `RGB565` in ui.c / ui_atv.c, a child LVGL theme for text) passes a 3x3 colour matrix once, so a theme costs nothing per frame (measured: no change in core 0 load); switching rebuilds the UI in place (`ui_rebuild`) |
+| `ui_theme.c` | themes: semantic palettes (Graphite, Nord, Mocha, Tokyo Night, two night themes) through `ui_hex` / `ui_col565`, one widget style for every page (a child LVGL theme), one type scale (14/16/20/48) with Latin Extended fallback fonts (`fonts/`); costs nothing per frame; switching rebuilds the UI in place (`ui_rebuild`) |
 | `audio_eq.c`, `ui_eq.c` | audio DSP for every source before the volume: 10-band graphic EQ (RBJ peaking, band-interaction compensation), auto preamp, peak limiter; lock-free settings hand-over; EQ page |
 | `audio_route.c` | pure output-selection rules (speaker / PCM5102A / Bluetooth, fallback while a Bluetooth device is away) |
 | `bt_manager.c` | Bluetooth manager: one worker task for the C6 link, both audio hosts, scan / pair / connect / forget, auto-reconnect, modes (STANDARD / LE AUDIO / CLASSIC AUDIO), bond store in NVS (`bt_kvcache.c` RAM cache), C6 firmware check / install, crash guard |
@@ -34,12 +34,23 @@ This file is for people who want to change the code.
 | `sdcard.c` | microSD mount shared by SSTV and TV |
 | `usb_info.c` | read-only USB descriptor inventory (second USB host client) |
 | `msglog.c` | message log shown on the MESSAGES tab |
+| `net_audio.c` | the media source manager: one non-radio source at a time (AirPlay, DLNA / web radio, Audio CD, music files), read-ahead buffer, resampling to 48 kHz, metadata and cover art, end of stream |
+| `cd_player.c`, `cd_plan.c`, `cd_meta.c` | Audio CD: drive task (esp_usb_host_atapi), reader with gapless read-ahead, data discs at `/cd`; pure play logic (order, segment map, de-emphasis, disc ID); MusicBrainz / Cover Art Archive with a cache on the card |
+| `media_usb.c` | USB sticks at `/usb` (usb_host_msc); mass storage that is not an optical drive is routed here |
+| `media_file.c`, `media_pcm.c`, `media_tags.c` | music file player (WAV, AIFF, FLAC, MP3, AAC/ADTS, M3U), queue, shuffle / repeat, resume; pure PCM / header parsers, half-band decimator, tag parsers |
+| `media.c` | MEDIA tab source list and states, transport for whichever source plays, web radio list, `media` / `cd` / `audio` console commands |
+| `media_viz.c` | spectrum (2048-point FFT, log bands) and VU meter maths for the visualisers |
+| `ui_media.c`, `ui_cd.c`, `ui_files.c`, `ui_np.c`, `ui_queue.c`, `ui_art.c`, `ui_net.c` | MEDIA tab, CD page, file browser and web radio list, player & queue page, shared cover art, AirPlay / DLNA page |
+| `ui_vlist.c` | long lists drawn by one object, only the rows in view (queue, CD tracks, radio stations) |
+| `radiomap.c`, `radiomap_parse.c`, `worldmap.c`, `ui_radiomap.c` | World radio: radio-browser.info's station list (paged CSV download, card cache), its streaming JSON / CSV parser, the Natural Earth map renderer (`worldmap.bin` from `tools/gen_worldmap.py`), the map page |
 
 Components (`components/`): `faad2`; Bluetooth from
 [esp32-p4-c6-le-audio](https://github.com/ernimen7/esp32-p4-c6-le-audio) 0.2.1 - `p4_le_audio` (with liblc3
 v1.1.3), `p4_bt_classic` (with three `br_ll` sources) and the patched `espressif__esp_hosted` 1.4.0. Every change
 sdr7b made to them is listed in their `PATCHES*.md`. `bt_c6/` holds the experimental C6 image and how it was
 built. Design, safety rules and the hardware test plan: [docs/BLUETOOTH.md](docs/BLUETOOTH.md).
+Media: `esp_usb_host_atapi` (USB optical drives, Apache-2.0, changes in its `SDR7B_CHANGES.md`) and `netcodecs`
+(minimp3, dr_flac). Network audio: [docs/NETWORK.md](docs/NETWORK.md); media centre: [docs/MEDIA.md](docs/MEDIA.md).
 
 ## Tasks and memory
 
@@ -47,6 +58,16 @@ built. Design, safety rules and the hardware test plan: [docs/BLUETOOTH.md](docs
   audio and the AAC, slideshow and SSTV tasks.
 - **Core 1:** the DSP task, which runs the active receiver. With the USB task on core 1 the
   TV decoder lost blocks; pinned to core 0, 0 drops at 2.4 MS/s.
+- **Every task that runs FAAD2 needs ~96 KB of stack** (HE-AAC v2 with SBR / PS takes ~60 KB): `dab_player`,
+  `dlna_play` (streams, web radio) and `media_file`, all in PSRAM. 28 KB overflowed on an AAC web radio stream.
+- **Stream player below LVGL:** `dlna_play` runs at priority 5, under the LVGL task (6). At a higher priority a
+  decoder stuck on a broken stream froze the screen (task watchdog on IDLE0); the network buffer carries the sound.
+- **HTTP response headers:** in IDF 5.5 `esp_http_client_get_header()` returns the *request's* headers. Read
+  response headers (`icy-metaint`, `Content-Type`) in `HTTP_EVENT_ON_HEADER`.
+- **`malloc` up to 4 KB goes to internal RAM** (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`). HTTP clients use an
+  8 KB `buffer_size` so their buffers land in PSRAM.
+- **Wi-Fi through the C6** (esp_hosted over SDIO) reaches ~110-140 kB/s on TCP even from the local network; the
+  lwIP receive window is 65534 bytes (`sdkconfig.defaults`). The bottleneck is not found yet.
 - **`MALLOC_CAP_INTERNAL` can return LP RAM** (0x5010xxxx), which costs ~200 cycles per load.
   Hot buffers use `dsp_alloc_fast()` (TCM, then internal DMA-capable RAM, then PSRAM).
   Decoder buffers that end up in PSRAM measured no slower (they stay in cache).
@@ -92,6 +113,9 @@ Tests: `test_dsp` (all demodulators, FM stereo), `test_rds`, `test_aprs`, `test_
 C6 image as argument: ring, resampler, sink against drifting clocks, routing, state machine, arbitration, C6 image
 and compatibility rules, bond cache - build line at the top of the file), `test_audio_eq` (67 checks: band gains
 measured with sines, curve vs. measurement, auto preamp, limiter ceiling, mono == stereo, live changes, extremes).
+`test_cd_plan` (460: CD play order, gapless segment map, de-emphasis, disc ID), `test_media_tags` (34),
+`test_media_pcm` (41), `test_media_viz` (21), `test_radiomap` (135: station list parser, JSON and CSV),
+`test_worldmap` (178: map data, projection, drawing) - see [docs/MEDIA.md](docs/MEDIA.md).
 `test_dab_rx` needs a DAB IQ recording (CU8, 2.048 MS/s). `atv_tool` makes test captures and
 replays recordings (`atv_tool decode cap.cu8 --notch <Hz> --notch2 <Hz>`).
 

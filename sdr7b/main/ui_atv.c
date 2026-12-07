@@ -227,11 +227,9 @@ static void scan_cb(lv_event_t *e)
         {"VHF III  (E5 - E12)", ATV_SCAN_VHF3}, {"UHF  (21 - 69)", ATV_SCAN_UHF}, {LV_SYMBOL_CLOSE "  Cancel", -1},
     };
     for (int i = 0; i < 5; i++) {
-        lv_obj_t *b = make_button(m, (SCR_W - 480) / 2, 70 + i * 74, 480, 60, k[i].t, scan_band_cb,
-                                  (void *)(intptr_t)k[i].b);
-        lv_obj_set_style_text_font(lv_obj_get_child(b, 0), &lv_font_montserrat_20, 0);
+        make_button(m, (SCR_W - 480) / 2, 70 + i * 74, 480, 60, k[i].t, scan_band_cb, (void *)(intptr_t)k[i].b);
     }
-    lv_obj_t *hint = make_label(m, &lv_font_montserrat_16, (SCR_W - 700) / 2, 450,
+    lv_obj_t *hint = make_label(m, &ui_font_16, (SCR_W - 700) / 2, 450,
                                 "Each channel is tuned and checked for TV line and field sync (not just RF power).\n"
                                 "Found channels are stored; CH+ / CH- step through them.");
     lv_obj_set_width(hint, 700);
@@ -272,7 +270,7 @@ static void freq_cb(lv_event_t *e)
     lv_textarea_set_accepted_chars(ta, "0123456789.");
     lv_textarea_set_max_length(ta, 12);
     lv_obj_set_width(ta, 420);
-    lv_obj_set_style_text_font(ta, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_font(ta, &ui_font_48, 0);
     lv_obj_align(ta, LV_ALIGN_TOP_MID, 0, 56);
     char cur[24];
     snprintf(cur, sizeof(cur), "%.4f", s_rs.picture_hz / 1e6);
@@ -309,7 +307,7 @@ static void name_cb(lv_event_t *e)
     lv_textarea_set_one_line(ta, true);
     lv_textarea_set_max_length(ta, 17);
     lv_obj_set_width(ta, 520);
-    lv_obj_set_style_text_font(ta, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_font(ta, &ui_font_20, 0);
     lv_obj_align(ta, LV_ALIGN_TOP_MID, 0, 60);
     lv_textarea_set_text(ta, s_rs.preset_name);
     lv_obj_t *kb = lv_keyboard_create(modal);
@@ -361,7 +359,7 @@ static void list_cb(lv_event_t *e)
         lv_obj_add_event_cb(b, preset_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
     if (n == 0) {
-        lv_list_add_text(list, "No channels stored yet - run SCAN, or tune and use 'Name this channel'.");
+        lv_list_add_text(list, "No channels stored yet - run Scan, or tune and use 'Name this channel'.");
     }
     make_button(m, (SCR_W - 760) / 2, 470, 250, 56, LV_SYMBOL_EDIT "  Name this channel", name_cb, NULL);
     make_button(m, (SCR_W - 760) / 2 + 255, 470, 250, 56, LV_SYMBOL_TRASH "  Delete all", clear_cb, NULL);
@@ -488,7 +486,7 @@ static void fullscreen_cb(lv_event_t *e)
     s_fs_img = lv_image_create(s_fs);
     s_fs_w = s_fs_h = 0;
     lv_obj_remove_flag(s_fs_img, LV_OBJ_FLAG_CLICKABLE);
-    s_fs_ovl = make_label(s_fs, &lv_font_montserrat_24, 0, 0, "");
+    s_fs_ovl = make_label(s_fs, &ui_font_20, 0, 0, "");
     lv_obj_set_style_text_align(s_fs_ovl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_bg_color(s_fs_ovl, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_fs_ovl, LV_OPA_60, 0);
@@ -499,15 +497,15 @@ static void fullscreen_cb(lv_event_t *e)
     s_fs_bar = lv_obj_create(s_fs);
     lv_obj_set_size(s_fs_bar, 760, 76);
     lv_obj_align(s_fs_bar, LV_ALIGN_BOTTOM_MID, 0, -12);
-    lv_obj_set_style_bg_color(s_fs_bar, ui_hex(0x1B2433), 0);
+    lv_obj_set_style_bg_color(s_fs_bar, ui_hex(COL_CARD), 0);
     lv_obj_set_style_bg_opa(s_fs_bar, LV_OPA_80, 0);
     lv_obj_set_style_pad_all(s_fs_bar, 8, 0);
     lv_obj_remove_flag(s_fs_bar, LV_OBJ_FLAG_SCROLLABLE);
     make_button(s_fs_bar, 0, 0, 140, 56, LV_SYMBOL_LEFT " CH-", fs_btn_cb, (void *)(intptr_t)-1);
     make_button(s_fs_bar, 148, 0, 140, 56, "CH+ " LV_SYMBOL_RIGHT, fs_btn_cb, (void *)(intptr_t)1);
-    make_button(s_fs_bar, 296, 0, 140, 56, "ASPECT", fs_aspect_cb, NULL);
-    make_button(s_fs_bar, 444, 0, 140, 56, LV_SYMBOL_IMAGE " SNAP", fs_btn_cb, (void *)(intptr_t)2);
-    make_button(s_fs_bar, 592, 0, 148, 56, LV_SYMBOL_CLOSE " EXIT", fs_close_cb, NULL);
+    make_button(s_fs_bar, 296, 0, 140, 56, "Aspect", fs_aspect_cb, NULL);
+    make_button(s_fs_bar, 444, 0, 140, 56, LV_SYMBOL_IMAGE "  Snap", fs_btn_cb, (void *)(intptr_t)2);
+    make_button(s_fs_bar, 592, 0, 148, 56, LV_SYMBOL_CLOSE "  Exit", fs_close_cb, NULL);
     s_fs_bar_t = lv_tick_get();
     s_frame_seq = 0;
 }
@@ -633,7 +631,7 @@ static void adv_sl_cb(lv_event_t *e)
 
 static void adv_dd(lv_obj_t *p, int x, int y, const char *label, const char *opts, int f)
 {
-    lv_obj_t *l = make_label(p, &lv_font_montserrat_14, x, y, label);
+    lv_obj_t *l = make_label(p, &ui_font_14, x, y, label);
     lv_obj_set_style_text_color(l, ui_hex(COL_DIM), 0);
     lv_obj_t *dd = lv_dropdown_create(p);
     lv_dropdown_set_options(dd, opts);
@@ -651,7 +649,7 @@ static void adv_sw(lv_obj_t *p, int x, int y, const char *label, int f)
         lv_obj_add_state(sw, LV_STATE_CHECKED);
     }
     lv_obj_add_event_cb(sw, adv_sw_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)f);
-    make_label(p, &lv_font_montserrat_16, x + 66, y + 4, label);
+    make_label(p, &ui_font_16, x + 66, y + 4, label);
 }
 
 static void adv_sl(lv_obj_t *p, int x, int y, int min, int max, int f)
@@ -659,7 +657,7 @@ static void adv_sl(lv_obj_t *p, int x, int y, int min, int max, int f)
     char t[80];
     const int v = adv_value(f);
     adv_label_text(f, v, t, sizeof(t));
-    lv_obj_t *l = make_label(p, &lv_font_montserrat_14, x, y, t);
+    lv_obj_t *l = make_label(p, &ui_font_14, x, y, t);
     lv_obj_t *sl = make_slider(p, x + 6, y + 26, 290, min, max, v, adv_sl_cb);
     lv_obj_set_user_data(sl, l);
     lv_obj_remove_event_cb(sl, adv_sl_cb);
@@ -674,7 +672,7 @@ static void adv_cb(lv_event_t *e)
     lv_obj_t *p = lv_obj_create(m);
     lv_obj_set_size(p, 1000, 488);
     lv_obj_align(p, LV_ALIGN_TOP_MID, 0, 50);
-    lv_obj_set_style_bg_color(p, ui_hex(0x111826), 0);
+    lv_obj_set_style_bg_color(p, ui_hex(COL_BAR), 0);
     lv_obj_set_style_pad_all(p, 8, 0);
 
     static char std_opts[ATV_STD_COUNT * 12];
@@ -708,7 +706,7 @@ static void adv_cb(lv_event_t *e)
     adv_sw(p, c3, 124, "Automatic sync levels", F_SYNCAUTO);
     adv_sl(p, c3, 172, -50, 50, F_HALIGN);
     adv_sl(p, c3, 236, -20, 20, F_VALIGN);
-    lv_obj_t *note = make_label(p, &lv_font_montserrat_14, c3, 300,
+    lv_obj_t *note = make_label(p, &ui_font_14, c3, 300,
                                 "Native detail = sample rate x 52 us\n(125 px at 2.4 MS/s); more pixels\nare interpolated. "
                                 "Colour is not\ndecoded (RTL-SDR bandwidth).");
     lv_obj_set_style_text_color(note, ui_hex(COL_DIM), 0);
@@ -724,7 +722,7 @@ static const char *overlay_text(char *buf, size_t n, bool *hide_img)
     const uint32_t age = lv_tick_get() - s_last_frame_ms;
     if (!s_rs.active) {
         *hide_img = true;
-        return LV_SYMBOL_VIDEO "  TV receiver stopped\nPress START (the radio stops while TV runs)";
+        return LV_SYMBOL_VIDEO "  TV receiver stopped\nPress Start (the radio stops while TV runs)";
     }
     if (s_rs.set.av == ATV_AV_AUDIO) {
         *hide_img = true;
@@ -765,7 +763,7 @@ void ui_atv_refresh(void)
 
     /* channel */
     if (s_rs.scanning) {
-        snprintf(buf, sizeof(buf), "SCAN %.2f MHz", s_rs.scan_hz / 1e6);
+        snprintf(buf, sizeof(buf), "Scan %.2f MHz", s_rs.scan_hz / 1e6);
     } else if (s_rs.ch_name[0]) {
         snprintf(buf, sizeof(buf), "CH %s  %.3f MHz", s_rs.ch_name, s_rs.picture_hz / 1e6);
     } else {
@@ -788,20 +786,21 @@ void ui_atv_refresh(void)
         snprintf(buf, sizeof(buf), "-");
     }
     set_text_if_changed(s_sig_lbl, buf);
-    snprintf(buf, sizeof(buf), "%s H-sync  %s V-sync  %s field",
-             live && st->h_lock ? "#2ECC71 " LV_SYMBOL_OK "#" : "#E74C3C " LV_SYMBOL_CLOSE "#",
-             live && st->v_lock ? "#2ECC71 " LV_SYMBOL_OK "#" : "#E74C3C " LV_SYMBOL_CLOSE "#",
-             live && st->field_lock ? "#2ECC71 " LV_SYMBOL_OK "#" : "#E74C3C " LV_SYMBOL_CLOSE "#");
+    char yes[24], no[24]; /* recolour tags in the theme's colours */
+    snprintf(yes, sizeof(yes), "#%06x " LV_SYMBOL_OK "#", (unsigned)ui_tint_rgb(COL_OK));
+    snprintf(no, sizeof(no), "#%06x " LV_SYMBOL_CLOSE "#", (unsigned)ui_tint_rgb(COL_BAD));
+    snprintf(buf, sizeof(buf), "%s H-sync  %s V-sync  %s field", live && st->h_lock ? yes : no,
+             live && st->v_lock ? yes : no, live && st->field_lock ? yes : no);
     set_text_if_changed(s_lock_lbl, buf);
 
     /* buttons */
-    button_set_text(s_start_btn, s_rs.active ? LV_SYMBOL_STOP "  STOP" : LV_SYMBOL_PLAY "  START");
-    lv_obj_set_style_bg_color(s_start_btn, s_rs.active ? ui_hex(0xC0392B) : ui_palette_main(LV_PALETTE_BLUE), 0);
-    button_set_text(s_scan_btn, s_rs.scanning ? LV_SYMBOL_STOP "  STOP SCAN" : LV_SYMBOL_REFRESH "  SCAN");
+    button_set_text(s_start_btn, s_rs.active ? LV_SYMBOL_STOP "  Stop" : LV_SYMBOL_PLAY "  Start");
+    ui_btn_role(s_start_btn, s_rs.active ? UI_ROLE_DANGER : UI_ROLE_PRIMARY);
+    button_set_text(s_scan_btn, s_rs.scanning ? LV_SYMBOL_STOP "  Stop scan" : LV_SYMBOL_REFRESH "  Scan");
     snprintf(buf, sizeof(buf), "fine %+.0f kHz", s_set.fine_hz / 1e3);
     set_text_if_changed(s_fine_lbl, buf);
-    button_set_text(s_av_btn, s_set.av == ATV_AV_AUDIO ? LV_SYMBOL_VIDEO " PIC" : LV_SYMBOL_AUDIO " SND");
-    snprintf(buf, sizeof(buf), "%s", s_set.deint == ATV_DEINT_WEAVE ? "WEAVE" : s_set.deint == ATV_DEINT_BOB ? "BOB" : "FIELD");
+    button_set_text(s_av_btn, s_set.av == ATV_AV_AUDIO ? LV_SYMBOL_VIDEO " Pic" : LV_SYMBOL_AUDIO " Snd");
+    snprintf(buf, sizeof(buf), "%s", s_set.deint == ATV_DEINT_WEAVE ? "Weave" : s_set.deint == ATV_DEINT_BOB ? "Bob" : "Field");
     button_set_text(s_deint_btn, buf);
 
     /* gain / picture controls */
@@ -810,7 +809,7 @@ void ui_atv_refresh(void)
     } else {
         lv_obj_remove_state(s_gain_sw, LV_STATE_CHECKED);
     }
-    snprintf(buf, sizeof(buf), "Gain %s %.1f dB", s_set.gain_auto ? "AUTO" : "", (s_set.gain_auto ? s_rs.gain_tenth_db : s_set.gain_tenth_db) / 10.0f);
+    snprintf(buf, sizeof(buf), "Gain %s %.1f dB", s_set.gain_auto ? "auto" : "", (s_set.gain_auto ? s_rs.gain_tenth_db : s_set.gain_tenth_db) / 10.0f);
     set_text_if_changed(s_gain_lbl, buf);
     sync_slider(s_gain_sl, (s_set.gain_auto ? s_rs.gain_tenth_db : s_set.gain_tenth_db) / 10);
     snprintf(buf, sizeof(buf), "Brightness %+d", s_set.brightness);
@@ -847,7 +846,7 @@ void ui_atv_refresh(void)
                         ps.live_delivered_pct < 97.0f;
     if (losing) {
         snprintf(buf, sizeof(buf), "%s %.3f MS/s: only %.0f %% of the samples arrive - no picture possible. Choose another "
-                 "rate (Settings > SDR PERFORMANCE)%s.",
+                 "rate (Settings > Performance)%s.",
                  LV_SYMBOL_WARNING, rst.sample_rate / 1e6, ps.live_delivered_pct,
                  ps.fallback ? "; the fallback lowers it in a few seconds" : "");
     } else if (s_rs.notch_on && s_rs.notch2_on) {
@@ -864,7 +863,7 @@ void ui_atv_refresh(void)
         snprintf(buf, sizeof(buf), "Tap the picture for fullscreen.");
     }
     set_text_if_changed(s_hint, buf);
-    lv_obj_set_style_text_color(s_hint, ui_hex(losing ? 0xFF6B4A : COL_DIM), 0);
+    lv_obj_set_style_text_color(s_hint, ui_hex(losing ? COL_BAD : COL_DIM), 0);
 
     /* overlays */
     bool hide;
@@ -939,31 +938,31 @@ void ui_atv_build(lv_obj_t *p)
     lv_obj_set_pos(s_vid_img, 0, 0);
     lv_obj_remove_flag(s_vid_img, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_vid_img, LV_OBJ_FLAG_HIDDEN);
-    s_vid_ovl = make_label(frame, &lv_font_montserrat_24, 0, 0, "");
+    s_vid_ovl = make_label(frame, &ui_font_20, 0, 0, "");
     lv_obj_set_style_text_align(s_vid_ovl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_bg_color(s_vid_ovl, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_vid_ovl, LV_OPA_60, 0);
     lv_obj_set_style_pad_all(s_vid_ovl, 10, 0);
     lv_obj_align(s_vid_ovl, LV_ALIGN_CENTER, 0, 0);
 
-    s_strip = make_label(p, &lv_font_montserrat_14, 8, 494, "");
+    s_strip = make_label(p, &ui_font_14, 8, 494, "");
     lv_obj_set_size(s_strip, VID_W, 38); /* two lines at most, never over the panel or off screen */
     lv_label_set_long_mode(s_strip, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_color(s_strip, ui_hex(COL_DIM), 0);
 
     const int x = 660, w = SCR_W - x - 8;
-    s_ch_lbl = make_label(p, &lv_font_montserrat_24, x, 6, "");
+    s_ch_lbl = make_label(p, &ui_font_20, x, 6, "");
     lv_obj_set_style_text_color(s_ch_lbl, ui_hex(COL_ACCENT), 0);
-    s_std_lbl = make_label(p, &lv_font_montserrat_14, x, 38, "");
+    s_std_lbl = make_label(p, &ui_font_14, x, 38, "");
     lv_obj_set_width(s_std_lbl, w);
     lv_label_set_long_mode(s_std_lbl, LV_LABEL_LONG_MODE_DOTS);
     s_sig_bar = lv_bar_create(p);
     lv_obj_set_pos(s_sig_bar, x, 62);
     lv_obj_set_size(s_sig_bar, w, 10);
     lv_bar_set_range(s_sig_bar, 0, 40);
-    lv_obj_set_style_bg_color(s_sig_bar, ui_hex(0x2ECC71), LV_PART_INDICATOR);
-    s_sig_lbl = make_label(p, &lv_font_montserrat_14, x, 76, "");
-    s_lock_lbl = make_label(p, &lv_font_montserrat_16, x, 96, "");
+    lv_obj_set_style_bg_color(s_sig_bar, ui_hex(COL_OK), LV_PART_INDICATOR);
+    s_sig_lbl = make_label(p, &ui_font_14, x, 76, "");
+    s_lock_lbl = make_label(p, &ui_font_16, x, 96, "");
     lv_label_set_recolor(s_lock_lbl, true);
 
     s_start_btn = make_button(p, x, 124, (w - 8) / 2, 50, "", start_cb, NULL);
@@ -971,38 +970,38 @@ void ui_atv_build(lv_obj_t *p)
     const int bw = (w - 24) / 4;
     make_button(p, x, 182, bw, 46, LV_SYMBOL_LEFT " CH", ch_cb, (void *)(intptr_t)-1);
     make_button(p, x + bw + 8, 182, bw, 46, "CH " LV_SYMBOL_RIGHT, ch_cb, (void *)(intptr_t)1);
-    make_button(p, x + 2 * (bw + 8), 182, bw, 46, "FREQ", freq_cb, NULL);
+    make_button(p, x + 2 * (bw + 8), 182, bw, 46, "Freq", freq_cb, NULL);
     make_button(p, x + 3 * (bw + 8), 182, bw, 46, LV_SYMBOL_LIST, list_cb, NULL);
 
     make_button(p, x, 236, 64, 40, "-", fine_cb, (void *)(intptr_t)-25000);
-    s_fine_lbl = make_label(p, &lv_font_montserrat_16, x + 76, 246, "");
+    s_fine_lbl = make_label(p, &ui_font_16, x + 76, 246, "");
     lv_obj_set_width(s_fine_lbl, w - 152);
     lv_obj_set_style_text_align(s_fine_lbl, LV_TEXT_ALIGN_CENTER, 0);
     make_button(p, x + w - 64, 236, 64, 40, "+", fine_cb, (void *)(intptr_t)25000);
 
-    s_gain_lbl = make_label(p, &lv_font_montserrat_16, x, 286, "Gain");
+    s_gain_lbl = make_label(p, &ui_font_16, x, 286, "Gain");
     s_gain_sw = lv_switch_create(p);
     lv_obj_set_pos(s_gain_sw, x + w - 56, 282);
     lv_obj_add_event_cb(s_gain_sw, gain_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
     s_gain_sl = make_slider(p, x + 6, 316, w - 12, 0, 50, 40, gain_sl_cb);
-    s_bri_lbl = make_label(p, &lv_font_montserrat_16, x, 342, "Brightness");
+    s_bri_lbl = make_label(p, &ui_font_16, x, 342, "Brightness");
     s_bri_sl = make_slider(p, x + 6, 366, w - 12, -100, 100, 0, bri_cb);
-    s_con_lbl = make_label(p, &lv_font_montserrat_16, x, 392, "Contrast");
+    s_con_lbl = make_label(p, &ui_font_16, x, 392, "Contrast");
     s_con_sl = make_slider(p, x + 6, 416, w - 12, 25, 300, 100, con_cb);
 
     const int sw5 = (w - 20) / 6;
     lv_obj_t *row[6];
     row[0] = make_button(p, x, 446, sw5, 46, LV_SYMBOL_IMAGE, fullscreen_cb, NULL);
-    row[1] = make_button(p, x + (sw5 + 4), 446, sw5, 46, "SNAP", snap_cb, NULL);
+    row[1] = make_button(p, x + (sw5 + 4), 446, sw5, 46, "Snap", snap_cb, NULL);
     row[2] = s_av_btn = make_button(p, x + 2 * (sw5 + 4), 446, sw5, 46, "", av_cb, NULL);
     row[3] = s_deint_btn = make_button(p, x + 3 * (sw5 + 4), 446, sw5, 46, "", deint_cb, NULL);
     row[4] = make_button(p, x + 4 * (sw5 + 4), 446, sw5, 46, "EQ", eq_tv_cb, NULL); /* TV sound equaliser */
     row[5] = make_button(p, x + 5 * (sw5 + 4), 446, sw5, 46, LV_SYMBOL_SETTINGS, adv_cb, NULL);
     for (int i = 0; i < 6; i++) {
-        lv_obj_set_style_text_font(lv_obj_get_child(row[i], 0), &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(lv_obj_get_child(row[i], 0), &ui_font_14, 0);
         lv_obj_set_style_pad_hor(row[i], 2, 0);
     }
-    s_hint = make_label(p, &lv_font_montserrat_14, x, 500, "");
+    s_hint = make_label(p, &ui_font_14, x, 500, "");
     lv_obj_set_width(s_hint, w);
     lv_label_set_long_mode(s_hint, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_color(s_hint, ui_hex(COL_DIM), 0);

@@ -196,7 +196,7 @@ void ui_perf_open(void)
     }
     s_modal = make_modal("SDR performance - sample rate");
     lv_obj_add_event_cb(s_modal, deleted_cb, LV_EVENT_DELETE, NULL);
-    s_info = make_label(s_modal, &lv_font_montserrat_14, 8, 44, "");
+    s_info = make_label(s_modal, &ui_font_14, 8, 44, "");
     lv_obj_set_width(s_info, SCR_W - 16);
 
     static const char *const cols[6] = {"MS/s", "raw IQ", "with decoder", "delivered", "gaps/drops/ovr", "DSP"};
@@ -210,21 +210,21 @@ void ui_perf_open(void)
         lv_table_set_column_width(s_table, c, widths[c]);
         lv_table_set_cell_value(s_table, 0, c, cols[c]);
     }
-    lv_obj_set_style_text_font(s_table, &lv_font_montserrat_14, LV_PART_ITEMS);
+    lv_obj_set_style_text_font(s_table, &ui_font_14, LV_PART_ITEMS);
     lv_obj_set_style_pad_ver(s_table, 4, LV_PART_ITEMS);
 
     const int x = 818, w = SCR_W - x - 8;
-    make_button(s_modal, x, 130, w, 44, LV_SYMBOL_PLAY " RUN", run_cb, NULL);
-    make_button(s_modal, x, 180, w, 44, "EXTENDED 90 s", run_cb, (void *)1);
-    make_button(s_modal, x, 230, w, 44, LV_SYMBOL_STOP " CANCEL", cancel_cb, NULL);
-    static const char *modes[] = {"STD", "PERF", "MAN", ""};
+    ui_btn_role(make_button(s_modal, x, 130, w, 44, LV_SYMBOL_PLAY "  Run", run_cb, NULL), UI_ROLE_PRIMARY);
+    make_button(s_modal, x, 180, w, 44, "Extended 90 s", run_cb, (void *)1);
+    make_button(s_modal, x, 230, w, 44, LV_SYMBOL_STOP "  Cancel", cancel_cb, NULL);
+    static const char *modes[] = {"Std", "Perf", "Man", ""};
     s_mode_bm = lv_buttonmatrix_create(s_modal);
     lv_buttonmatrix_set_map(s_mode_bm, modes);
     lv_buttonmatrix_set_button_ctrl_all(s_mode_bm, LV_BUTTONMATRIX_CTRL_CHECKABLE);
     lv_buttonmatrix_set_one_checked(s_mode_bm, true);
     lv_obj_set_pos(s_mode_bm, x, 284);
     lv_obj_set_size(s_mode_bm, w, 50);
-    lv_obj_set_style_text_font(s_mode_bm, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(s_mode_bm, &ui_font_14, 0);
     lv_obj_set_style_pad_all(s_mode_bm, 3, 0);
     lv_obj_add_event_cb(s_mode_bm, mode_cb, LV_EVENT_VALUE_CHANGED, NULL);
     s_rate_dd = lv_dropdown_create(s_modal);
@@ -247,12 +247,12 @@ void ui_perf_open(void)
     s_fb_sw = lv_switch_create(s_modal);
     lv_obj_set_pos(s_fb_sw, x, 398);
     lv_obj_add_event_cb(s_fb_sw, fb_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    make_label(s_modal, &lv_font_montserrat_14, x + 60, 402, "fallback");
-    make_button(s_modal, x, 440, w, 40, "RESET PROFILE", reset_cb, NULL);
-    make_button(s_modal, x, 490, w, 40, LV_SYMBOL_CLOSE " CLOSE", close_cb, NULL);
-    lv_obj_t *note = make_label(s_modal, &lv_font_montserrat_14, 8, 530,
-                                "Benchmark: every rate with raw IQ, then with the TV decoder on the TV channel; STD = TV "
-                                "panel rate, PERF = verified, MAN = list.");
+    make_label(s_modal, &ui_font_14, x + 60, 402, "fallback");
+    make_button(s_modal, x, 440, w, 40, "Reset profile", reset_cb, NULL);
+    make_button(s_modal, x, 490, w, 40, LV_SYMBOL_CLOSE "  Close", close_cb, NULL);
+    lv_obj_t *note = make_label(s_modal, &ui_font_14, 8, 530,
+                                "Benchmark: every rate with raw IQ, then with the TV decoder on the TV channel; Std = TV "
+                                "panel rate, Perf = verified, Man = list.");
     lv_obj_set_style_text_color(note, ui_hex(COL_DIM), 0);
     s_tmr = lv_timer_create(tmr_cb, 500, NULL);
     refresh();

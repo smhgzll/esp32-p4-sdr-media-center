@@ -674,12 +674,41 @@ static void dsp_task(void *arg)
 /* Control task                                                             */
 /* ------------------------------------------------------------------------ */
 
+/* Below 24 MHz a direct-sampling stick (Blog V3, Nooelec) feeds the antenna straight to the RTL2832's ADC (Q branch):
+ * the tuner and its gain are bypassed. The 28.8 MS/s ADC output is decimated to the IQ rate and cut back to 8 bits,
+ * so without digital gain a medium-wave signal uses only a few of those bits - the RTL2832's own AGC scales it first. */
+#define DIRECT_Q_MAX_HZ 24000000u
+static bool s_has_direct_q, s_has_rtl_agc;
+static int s_rtl_agc_applied = -1; /* -1: unknown (new stream) */
+static int s_rtl_agc_mode = -1;    /* radio_set_rtl_agc() */
+
+static bool hf_direct(uint32_t center_hz)
+{
+    return s_has_direct_q && center_hz < DIRECT_Q_MAX_HZ;
+}
+
+static void apply_rtl_agc(bool hf)
+{
+    const int want = s_rtl_agc_mode >= 0 ? s_rtl_agc_mode : hf;
+    portENTER_CRITICAL(&s_lock);
+    s_state.hf_direct = hf;
+    portEXIT_CRITICAL(&s_lock);
+    if (!s_has_rtl_agc || want == s_rtl_agc_applied) {
+        return;
+    }
+    const esp_err_t err = esp_rtl_sdr_set_rtl_agc(s_sdr, want != 0);
+    ESP_LOGI(TAG, "RTL AGC %s%s: %s", want ? "on" : "off", hf ? " (HF direct sampling)" : "", esp_rtl_sdr_err_to_name(err));
+    s_rtl_agc_applied = err == ESP_OK ? want : -1;
+}
+
 static void apply_gain(void)
 {
     radio_snapshot_t st;
     radio_get_snapshot(&st);
-    if (!st.has_gain) {
-        return;
+    const bool hf = s_running_app == RADIO_APP_LISTEN && hf_direct(st.center_hz);
+    apply_rtl_agc(hf);
+    if (!st.has_gain || hf) {
+        return; /* HF direct sampling: no tuner gain to set */
     }
     esp_err_t err;
     if (s_running_app == RADIO_APP_ATV) {
@@ -729,6 +758,9 @@ static void read_device_caps(void)
     s_state.has_gain = count > 0;
     s_state.has_auto_gain = (caps & ESP_RTL_SDR_CAP_GAIN_AUTO) != 0;
     s_state.has_bias_tee = (caps & ESP_RTL_SDR_CAP_BIAS_TEE) != 0;
+    s_has_direct_q = (caps & ESP_RTL_SDR_CAP_DIRECT_SAMPLING) != 0;
+    s_has_rtl_agc = (caps & ESP_RTL_SDR_CAP_RTL_AGC) != 0;
+    s_rtl_agc_applied = -1; /* the driver starts each stream with it off */
     s_state.gain_count = (int)count;
     memcpy(s_state.gains, gains, sizeof(int) * count);
     portEXIT_CRITICAL(&s_lock);
@@ -829,6 +861,9 @@ static void do_retune(void)
     portENTER_CRITICAL(&s_lock);
     s_state.center_hz = want;
     portEXIT_CRITICAL(&s_lock);
+    if (hf_direct(want) != hf_direct(st.center_hz)) {
+        apply_gain(); /* crossed 24 MHz: tuner gain <-> RTL AGC */
+    }
 }
 
 static radio_usb_stats_t s_usb;   /* guarded by s_lock */
@@ -1378,6 +1413,12 @@ void radio_set_deemph(int tau_us)
     schedule_save();
 }
 
+void radio_set_rtl_agc(int mode)
+{
+    s_rtl_agc_mode = mode < 0 ? -1 : mode != 0;
+    post(CMD_GAIN);
+}
+
 void radio_set_bias_tee(bool on)
 {
     portENTER_CRITICAL(&s_lock);
@@ -1416,6 +1457,11 @@ void radio_set_idle(bool idle)
 {
     s_idle = idle;
     post(CMD_IDLE);
+}
+
+bool radio_is_idle(void)
+{
+    return s_idle;
 }
 
 void radio_reset_usb_guard(void)

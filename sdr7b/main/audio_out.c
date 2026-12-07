@@ -333,6 +333,49 @@ void audio_out_set_tap(audio_out_tap_t tap)
     s_tap = tap;
 }
 
+/* Visualiser tap (VU meters, spectrum): the newest VIZ_FRAMES stereo frames sent to the outputs, after the EQ and
+ * before the volume. Allocated by the first reader; until then it costs one test per block. The reader may see a
+ * block half written - harmless for a picture. */
+#define VIZ_FRAMES 4096u
+static float *s_viz;              /* 2 * VIZ_FRAMES, PSRAM */
+static volatile uint32_t s_viz_w; /* frames written (free running) */
+
+static void viz_put(const float *in, size_t k, bool stereo)
+{
+    float *v = s_viz;
+    if (!v) {
+        return;
+    }
+    uint32_t w = s_viz_w;
+    for (size_t i = 0; i < k; i++) {
+        const uint32_t j = (w + (uint32_t)i) & (VIZ_FRAMES - 1u);
+        v[2 * j] = stereo ? in[2 * i] : in[i];
+        v[2 * j + 1] = stereo ? in[2 * i + 1] : in[i];
+    }
+    s_viz_w = w + (uint32_t)k;
+}
+
+uint32_t audio_out_viz_read(float *lr, uint32_t frames)
+{
+    if (!s_viz) {
+        float *v = heap_caps_calloc(2 * VIZ_FRAMES, sizeof(float), MALLOC_CAP_SPIRAM);
+        if (!v) {
+            return 0;
+        }
+        s_viz = v;
+    }
+    if (frames > VIZ_FRAMES) {
+        frames = VIZ_FRAMES;
+    }
+    const uint32_t w = s_viz_w;
+    for (uint32_t i = 0; i < frames; i++) {
+        const uint32_t j = (w - frames + i) & (VIZ_FRAMES - 1u);
+        lr[2 * i] = s_viz[2 * j];
+        lr[2 * i + 1] = s_viz[2 * j + 1];
+    }
+    return w;
+}
+
 static void push_frames(const float *src, size_t frames, bool stereo)
 {
     if (!s_ring || frames == 0) {
@@ -364,6 +407,7 @@ static void push_frames(const float *src, size_t frames, bool stereo)
             }
             in = f;
         }
+        viz_put(in, k, in_stereo);
         for (size_t i = 0; i < k; i++) {
             const float l = (in_stereo ? in[2 * i] : in[i]) * g;
             const float r = (in_stereo ? in[2 * i + 1] : in[i]) * g;
@@ -426,8 +470,45 @@ uint32_t audio_out_eq_limiter_events(void)
     return s_eq.lim_events;
 }
 
+static volatile audio_src_t s_source = AUDIO_SRC_RADIO;
+
+void audio_out_set_source(audio_src_t src)
+{
+    s_source = src;
+}
+
+audio_src_t audio_out_get_source(void)
+{
+    return s_source;
+}
+
+uint32_t audio_out_backlog_ms(void)
+{
+    const uint8_t act = s_act;
+    uint32_t ms = 0;
+    if ((act & (AUDIO_OUT_SPEAKER | AUDIO_OUT_DAC)) && s_ring) {
+        ms = (uint32_t)(xStreamBufferBytesAvailable(s_ring) / FRAME_BYTES) * 1000u / DSP_AUDIO_RATE;
+    } else if (act & AUDIO_OUT_BT) {
+        bt_sink_stats_t st;
+        bt_audio_sink_get_stats(&st);
+        ms = st.queue_ms;
+    }
+    return ms;
+}
+
+void audio_out_push_stereo_from(audio_src_t src, const float *lr, size_t frames)
+{
+    if (src != s_source) {
+        return;
+    }
+    push_frames(lr, frames, true);
+}
+
 void audio_out_push(const float *mono, size_t n)
 {
+    if (s_source != AUDIO_SRC_RADIO) {
+        return; /* a network stream plays */
+    }
     const audio_out_tap_t tap = s_tap;
     if (tap && n) {
         tap(mono, n);
@@ -437,6 +518,9 @@ void audio_out_push(const float *mono, size_t n)
 
 void audio_out_push_stereo(const float *lr, size_t frames)
 {
+    if (s_source != AUDIO_SRC_RADIO) {
+        return; /* a network stream plays */
+    }
     const audio_out_tap_t tap = s_tap;
     if (tap && frames) {
         float m[256];
@@ -470,6 +554,11 @@ int audio_out_get_volume(void)
 void audio_out_set_mute(bool mute)
 {
     s_mute = mute;
+}
+
+bool audio_out_get_mute(void)
+{
+    return s_mute;
 }
 
 void audio_out_set_route(audio_route_t r)

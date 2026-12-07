@@ -62,6 +62,7 @@ typedef struct {
     bool has_auto_gain;
     bool bias_tee;
     bool has_bias_tee;
+    bool hf_direct;           /* below 24 MHz on a direct-sampling stick (V3): no tuner gain, RTL digital AGC */
     int ppm;
     int deemph_us;
     int brightness;           /* 5..100 % */
@@ -87,10 +88,13 @@ void radio_set_squelch(int dbfs);
 void radio_set_ppm(int ppm);
 void radio_set_deemph(int tau_us);
 void radio_set_bias_tee(bool on);
+/** RTL2832 digital AGC: -1 automatic (on only for HF direct sampling), 0 off, 1 on. Not saved (console test). */
+void radio_set_rtl_agc(int mode);
 void radio_set_brightness(int percent);
 void radio_set_location(double lat, double lon, bool valid);
 /** Stop streaming and keep the dongle idle (e.g. before flashing / unplugging). */
 void radio_set_idle(bool idle);
+bool radio_is_idle(void);
 /** Clear the driver USB fault guard (takes effect on next boot). */
 void radio_reset_usb_guard(void);
 

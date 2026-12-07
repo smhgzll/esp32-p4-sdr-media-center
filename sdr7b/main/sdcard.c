@@ -43,6 +43,11 @@ bool sdcard_mount(void)
     return ok;
 }
 
+bool sdcard_is_mounted(void)
+{
+    return s_mounted;
+}
+
 const char *sdcard_root(void)
 {
     return BSP_SD_MOUNT_POINT;

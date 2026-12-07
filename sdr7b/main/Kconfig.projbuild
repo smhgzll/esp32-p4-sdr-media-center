@@ -19,6 +19,39 @@ menu "sdr7b receiver"
             The Waveshare BSP and most of its examples use 180 degrees.
             Turn off if the picture is upside down on your unit.
 
+    config SDR7B_TZ
+        string "Time zone (POSIX TZ) for clocks and saved songs"
+        default "<+03>-3"
+        help
+            Used once Wi-Fi has set the clock (SNTP). "<+03>-3" is Turkey (UTC+3, no daylight saving),
+            "CET-1CEST,M3.5.0,M10.5.0/3" central Europe, "UTC0" UTC.
+
+    config SDR7B_NTP_SERVER
+        string "NTP server (with Wi-Fi)"
+        default "pool.ntp.org"
+        help
+            The clock is set from this server when Wi-Fi connects. Empty = no time sync.
+
+menu "Media player"
+
+    config SDR7B_MEDIA_READAHEAD_KB
+        int "Read-ahead buffer of the Audio CD and music file players (KB of PSRAM)"
+        range 512 4096
+        default 2048
+        help
+            PCM waiting before the resampler (16-bit stereo: 2048 KB = 11.9 s at 44.1 kHz). Covers a CD drive that
+            spins up again after a pause and slow reads. AirPlay and DLNA keep their own, smaller limit. Allocated
+            on first use, kept afterwards.
+
+    config SDR7B_CD_SPINDOWN_S
+        int "Stop the CD drive motor after this many seconds without playback"
+        range 0 3600
+        default 120
+        help
+            0 = never (the drive's own standby timer still applies).
+
+endmenu
+
 menu "Bluetooth audio (ESP32-C6)"
 
     config SDR7B_BT_EMBED_C6_IMAGE

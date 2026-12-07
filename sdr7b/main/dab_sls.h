@@ -39,6 +39,9 @@ void dab_sls_clear(void);
  *  true. The caller frees out->pixels with heap_caps_free(). */
 bool dab_sls_take(dab_slide_t *out, uint32_t *seq);
 void dab_sls_get_stats(dab_sls_stats_t *st);
+/** Decode a JPEG / PNG (by its magic bytes) into RGB565 - cover art of network streams. Needs a big stack (PNG):
+ *  call from a task with >= 24 KB. The caller frees out->pixels with heap_caps_free(). */
+bool dab_sls_decode_image(const uint8_t *data, size_t len, dab_slide_t *out);
 
 #ifdef __cplusplus
 }

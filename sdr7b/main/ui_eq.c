@@ -180,7 +180,7 @@ static void deleted_cb(lv_event_t *e)
 
 static lv_obj_t *labeled_switch(lv_obj_t *p, int x, int y, const char *txt)
 {
-    lv_obj_t *l = make_label(p, &lv_font_montserrat_16, x, y + 4, txt);
+    lv_obj_t *l = make_label(p, &ui_font_16, x, y + 4, txt);
     (void)l;
     lv_obj_t *sw = lv_switch_create(p);
     lv_obj_set_pos(sw, x + (int)strlen(txt) * 9 + 12, y);
@@ -199,7 +199,7 @@ void ui_eq_open(void)
     }
     s_modal = make_modal("Equaliser - every source, every output");
     lv_obj_set_style_bg_opa(s_modal, LV_OPA_COVER, 0); /* opaque: it can open over the Bluetooth page */
-    lv_obj_set_style_bg_color(s_modal, ui_hex(0x0A0F18), 0);
+    lv_obj_set_style_bg_color(s_modal, ui_hex(COL_BG), 0);
     lv_obj_add_event_cb(s_modal, deleted_cb, LV_EVENT_DELETE, NULL);
 
     s_en_sw = labeled_switch(s_modal, 12, 50, "EQ");
@@ -216,8 +216,8 @@ void ui_eq_open(void)
     lv_obj_add_event_cb(s_preset_dd, preset_cb, LV_EVENT_VALUE_CHANGED, NULL);
     s_auto_sw = labeled_switch(s_modal, 410, 50, "Auto preamp");
     s_lim_sw = labeled_switch(s_modal, 610, 50, "Limiter");
-    make_button(s_modal, 772, 42, 110, 44, LV_SYMBOL_REFRESH " FLAT", reset_cb, NULL);
-    make_button(s_modal, 890, 42, 122, 44, LV_SYMBOL_CLOSE " CLOSE", close_cb, NULL);
+    make_button(s_modal, 772, 42, 110, 44, LV_SYMBOL_REFRESH "  Flat", reset_cb, NULL);
+    make_button(s_modal, 890, 42, 122, 44, LV_SYMBOL_CLOSE "  Close", close_cb, NULL);
 
     /* response curve: +-15 dB, 20 Hz .. 20 kHz */
     s_chart = lv_chart_create(s_modal);
@@ -230,17 +230,17 @@ void ui_eq_open(void)
     lv_obj_set_style_size(s_chart, 0, 0, LV_PART_INDICATOR);
     lv_obj_set_style_line_width(s_chart, 3, LV_PART_ITEMS);
     s_ser = lv_chart_add_series(s_chart, ui_hex(COL_ACCENT), LV_CHART_AXIS_PRIMARY_Y);
-    lv_obj_t *ax = make_label(s_modal, &lv_font_montserrat_14, 16, 100, "+15 dB");
+    lv_obj_t *ax = make_label(s_modal, &ui_font_14, 16, 100, "+15 dB");
     lv_obj_set_style_text_color(ax, ui_hex(COL_DIM), 0);
-    ax = make_label(s_modal, &lv_font_montserrat_14, 16, 228, "-15 dB");
+    ax = make_label(s_modal, &ui_font_14, 16, 228, "-15 dB");
     lv_obj_set_style_text_color(ax, ui_hex(COL_DIM), 0);
 
     /* sliders: preamp + 10 bands, half-dB steps */
-    static const char *names[AEQ_BANDS + 1] = {"PRE", "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"};
+    static const char *names[AEQ_BANDS + 1] = {"Pre", "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"};
     const int colw = (SCR_W - 24) / (AEQ_BANDS + 1);
     for (int i = 0; i <= AEQ_BANDS; i++) {
         const int cx = 12 + i * colw + colw / 2;
-        s_val[i] = make_label(s_modal, &lv_font_montserrat_14, cx - 20, 258, "");
+        s_val[i] = make_label(s_modal, &ui_font_14, cx - 20, 258, "");
         lv_obj_set_width(s_val[i], 40);
         lv_obj_set_style_text_align(s_val[i], LV_TEXT_ALIGN_CENTER, 0);
         s_sl[i] = lv_slider_create(s_modal);
@@ -253,14 +253,14 @@ void ui_eq_open(void)
         }
         lv_obj_add_event_cb(s_sl[i], slider_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
         lv_obj_add_event_cb(s_sl[i], slider_cb, LV_EVENT_RELEASED, (void *)(intptr_t)i);
-        lv_obj_t *n = make_label(s_modal, &lv_font_montserrat_16, cx - 24, 524, names[i]);
+        lv_obj_t *n = make_label(s_modal, &ui_font_16, cx - 24, 524, names[i]);
         lv_obj_set_width(n, 48);
         lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
         if (i == 0) {
             lv_obj_set_style_text_color(n, ui_hex(COL_DIM), 0);
         }
     }
-    s_info = make_label(s_modal, &lv_font_montserrat_14, 12, 560, "");
+    s_info = make_label(s_modal, &ui_font_14, 12, 560, "");
     lv_obj_set_width(s_info, SCR_W - 24);
     lv_label_set_long_mode(s_info, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_color(s_info, ui_hex(COL_DIM), 0);

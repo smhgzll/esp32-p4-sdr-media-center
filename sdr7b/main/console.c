@@ -11,6 +11,7 @@
  *   bri 60       screen brightness %
  *   atv ...      analog TV (type 'atv help')
  *   bt ...       Bluetooth audio (type 'bt help')   out ...  output set
+ *   wifi ...     Wi-Fi station (type 'wifi help')   airplay  AirPlay receiver   dlna  DLNA renderer   stream [stop]
  */
 #include "console.h"
 
@@ -24,6 +25,7 @@
 #include "freertos/task.h"
 #include "driver/uart.h"
 #include "esp_heap_caps.h"
+#include "esp_memory_utils.h"
 #include "sdkconfig.h"
 
 #include "radio.h"
@@ -34,12 +36,63 @@
 #include "ui.h"
 #include "sdr_perf.h"
 #include "msglog.h"
+#include "radiomap.h"
 #include "esp_log.h"
 #include "lvgl.h"
 #include "bsp/display.h"
 #include "bsp/esp-bsp.h"
 
 #define CONSOLE_UART CONFIG_ESP_CONSOLE_UART_NUM
+
+/* allocated internal DMA-capable blocks of 2 KB and more, histogram by size (who holds the fast RAM) */
+typedef struct {
+    uint32_t size[48], count[48];
+    int n;
+    uint32_t small, small_n;
+} memw_t;
+
+static bool mem_walk_cb(walker_heap_into_t h, walker_block_info_t b, void *u)
+{
+    (void)h;
+    memw_t *w = u;
+    if (!b.used || !esp_ptr_dma_capable(b.ptr)) {
+        return true;
+    }
+    if (b.size < 2048) {
+        w->small += (uint32_t)b.size;
+        w->small_n++;
+        return true;
+    }
+    for (int i = 0; i < w->n; i++) {
+        if (w->size[i] == b.size) {
+            w->count[i]++;
+            return true;
+        }
+    }
+    if (w->n < 48) {
+        w->size[w->n] = (uint32_t)b.size;
+        w->count[w->n++] = 1;
+    }
+    return true;
+}
+
+static void mem_blocks(void)
+{
+    memw_t *w = heap_caps_calloc(1, sizeof(memw_t), MALLOC_CAP_SPIRAM);
+    if (!w) {
+        return;
+    }
+    heap_caps_walk(MALLOC_CAP_INTERNAL, mem_walk_cb, w);
+    uint32_t total = w->small;
+    printf("DMA-capable internal blocks in use:\n");
+    for (int i = 0; i < w->n; i++) {
+        printf("  %6u B x %u\n", (unsigned)w->size[i], (unsigned)w->count[i]);
+        total += w->size[i] * w->count[i];
+    }
+    printf("  small (< 2 KB): %u B in %u blocks; total %u B\n", (unsigned)w->small, (unsigned)w->small_n,
+           (unsigned)total);
+    heap_caps_free(w);
+}
 
 static void print_status(void)
 {
@@ -63,6 +116,13 @@ static void print_status(void)
     printf("dsp    : %.0f%% of core 1, free heap int %u psram %u\n", st.dsp_load * 100.0f,
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    /* MALLOC_CAP_INTERNAL includes LP RAM (~31 KB, slow, no DMA): show the DMA-capable part separately */
+    printf("memory : internal %u (DMA-capable %u, largest DMA block %u), PSRAM largest %u\n",
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+    printf("ui     : %u full-screen redraws (too many small changes in one frame)\n", (unsigned)ui_full_redraws());
 }
 
 /* ---------------------------------------------------------------- analog TV */
@@ -381,6 +441,13 @@ const char *ui_theme_name(int theme);
 int ui_theme_find(const char *name);
 void console_out_cmd(char *arg); /* bt_console.c */
 void console_eq_cmd(char *arg);  /* bt_console.c */
+void console_wifi_cmd(char *arg); /* wifi_console.c */
+void console_airplay_cmd(char *arg);
+void console_stream_cmd(char *arg);
+void console_dlna_cmd(char *arg);
+void console_media_cmd(char *arg); /* media.c */
+void console_cd_cmd(char *arg);
+void console_audio_cmd(char *arg);
 
 static void handle(char *line)
 {
@@ -413,6 +480,8 @@ static void handle(char *line)
         radio_set_step((uint32_t)atoi(arg));
     } else if (!strcasecmp(cmd, "ppm") && arg) {
         radio_set_ppm(atoi(arg));
+    } else if (!strcasecmp(cmd, "rtlagc") && arg) {
+        radio_set_rtl_agc(!strcasecmp(arg, "on") ? 1 : !strcasecmp(arg, "off") ? 0 : -1);
     } else if (!strcasecmp(cmd, "bias") && arg) {
         radio_set_bias_tee(!strcasecmp(arg, "on"));
     } else if (!strcasecmp(cmd, "app") && arg) {
@@ -489,6 +558,27 @@ static void handle(char *line)
     } else if (!strcasecmp(cmd, "eq")) {
         console_eq_cmd(arg);
         return;
+    } else if (!strcasecmp(cmd, "wifi")) {
+        console_wifi_cmd(arg);
+        return;
+    } else if (!strcasecmp(cmd, "airplay")) {
+        console_airplay_cmd(arg);
+        return;
+    } else if (!strcasecmp(cmd, "stream")) {
+        console_stream_cmd(arg);
+        return;
+    } else if (!strcasecmp(cmd, "dlna")) {
+        console_dlna_cmd(arg);
+        return;
+    } else if (!strcasecmp(cmd, "media")) {
+        console_media_cmd(arg);
+        return;
+    } else if (!strcasecmp(cmd, "cd")) {
+        console_cd_cmd(arg);
+        return;
+    } else if (!strcasecmp(cmd, "audio")) {
+        console_audio_cmd(arg);
+        return;
     } else if (!strcasecmp(cmd, "theme")) {
         const int t = arg ? ui_theme_find(arg) : -1;
         if (t >= 0) {
@@ -496,7 +586,7 @@ static void handle(char *line)
             ui_theme_set(t);
             bsp_display_unlock();
         }
-        printf("theme: %s  (blue | warm | night | red | amber)\n", ui_theme_name(t >= 0 ? t : ui_theme_get()));
+        printf("theme: %s  (graphite | nord | mocha | tokyo | night | red)\n", ui_theme_name(t >= 0 ? t : ui_theme_get()));
         return;
     } else if (!strcasecmp(cmd, "dac")) {
         char *arg2 = strtok(NULL, " \t");
@@ -596,6 +686,40 @@ static void handle(char *line)
     } else if (!strcasecmp(cmd, "s")) {
         print_status();
         return;
+    } else if (!strcasecmp(cmd, "mem")) {
+        heap_caps_print_heap_info(MALLOC_CAP_INTERNAL);
+        mem_blocks();
+        return;
+    } else if (!strcasecmp(cmd, "rmap")) {
+        if (arg && !strcasecmp(arg, "ui")) {
+            const char *rest = strtok(NULL, ""); /* test the World radio page: see ui_radiomap.c request() */
+            ui_radiomap_request(rest ? rest : "");
+            printf("ok\n");
+            return;
+        }
+        if (arg && (!strcasecmp(arg, "get") || !strcasecmp(arg, "parse"))) {
+            const char *url = strtok(NULL, " \t");
+            const char *prio = strtok(NULL, " \t"), *core = strtok(NULL, " \t");
+            if (url && prio && core) {
+                radiomap_speedtest_task(url, !strcasecmp(arg, "parse"), atoi(prio), atoi(core));
+            } else if (url) {
+                radiomap_speedtest(url, !strcasecmp(arg, "parse"));
+            }
+            return;
+        }
+        if (arg && !strcasecmp(arg, "update")) {
+            radiomap_start(true);
+        } else if (arg && !strcasecmp(arg, "load")) {
+            radiomap_start(false);
+        }
+        rm_status_t st;
+        radiomap_get_status(&st);
+        static const char *const names[] = {"idle", "loading", "ready", "error"};
+        printf("radiomap: %s, %d stations kept of %d, %d countries, %u kB downloaded%s%s%s (t=%u ms)\n",
+               names[st.state & 3], st.count, st.seen, st.countries, (unsigned)st.kbytes,
+               st.from_card ? ", from the card" : "", st.error[0] ? ", " : "", st.error,
+               (unsigned)esp_log_timestamp());
+        return;
     } else if (!strcasecmp(cmd, "idle") && arg) {
         radio_set_idle(!strcasecmp(arg, "on"));
     } else if (!strcasecmp(cmd, "usbreset")) {
@@ -608,16 +732,42 @@ static void handle(char *line)
                "          app listen|adsb|ais|ism|dab|atv | atv help | bri <5-100> | dab <12C> | dabscan | dabls | dabplay <sid> | usb |\n"
                "          sstv [off|mic|radio] | dac [onboard|ext|both|force on|off] | sdr help |\n"
                "          bt help (Bluetooth audio) | out [speaker,dac,bt] | out fallback wait|mute|speaker|dac |\n"
-               "          eq help (equaliser for every source) | theme blue|warm|night|red|amber\n");
+               "          eq help (equaliser for every source) | theme graphite|nord|mocha|tokyo|night|red |\n"
+               "          media help (music files, sources) | cd help (Audio CD) | audio help\n");
         return;
     }
     printf("ok\n");
 }
 
+/* Keeps ASCII and complete UTF-8 sequences, drops other bytes in place (the USB-UART bridge can deliver a stray
+ * 0xFF / 0xF8 while the board resets, which would otherwise spoil the first command). */
+static void keep_valid_utf8(char *s)
+{
+    const uint8_t *r = (const uint8_t *)s;
+    char *w = s;
+    while (*r) {
+        const uint8_t b = *r;
+        const int n = b < 0x80 ? 1 : (b & 0xE0) == 0xC0 && b >= 0xC2 ? 2 : (b & 0xF0) == 0xE0 ? 3
+                                     : (b & 0xF8) == 0xF0 && b <= 0xF4 ? 4 : 0;
+        bool ok = n > 0;
+        for (int i = 1; ok && i < n; i++) {
+            ok = (r[i] & 0xC0) == 0x80;
+        }
+        if (!ok) {
+            r++;
+            continue;
+        }
+        for (int i = 0; i < n; i++) {
+            *w++ = (char)*r++;
+        }
+    }
+    *w = 0;
+}
+
 static void console_task(void *arg)
 {
     (void)arg;
-    char line[96];
+    char line[256]; /* file paths */
     size_t len = 0;
     while (true) {
         uint8_t c;
@@ -628,12 +778,15 @@ static void console_task(void *arg)
             if (len > 0) {
                 line[len] = 0;
                 printf("\n");
-                handle(line);
+                keep_valid_utf8(line);
+                if (line[0]) {
+                    handle(line);
+                }
                 len = 0;
             }
         } else if ((c == 8 || c == 127) && len > 0) {
             len--;
-        } else if (c >= 32 && c < 127 && len < sizeof(line) - 1) {
+        } else if (c >= 32 && c != 127 && len < sizeof(line) - 1) { /* UTF-8 bytes too (file names) */
             line[len++] = (char)c;
             putchar(c); /* echo */
             fflush(stdout);
