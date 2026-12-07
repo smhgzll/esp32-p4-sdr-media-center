@@ -7,15 +7,15 @@ Now Playing panel and one bottom bar (EQ, outputs, volume).
 > **Status (2026-12-07): partly tried on the board.** Tested with an ASUS SDRW-08D2S-U drive (USB-SATA bridge,
 > 1c6b:a223, bus-powered from the USB-A port, no RTL-SDR plugged in):
 > - **Audio CD:** 20-track disc found, TOC and disc ID read, autoplay, plays with 0 read errors and 0 underruns; the
->   drive reads in 40-50x bursts and keeps the 11.9 s buffer full. This disc has no CD-TEXT; the MusicBrainz lookup
->   was not tried (Wi-Fi off).
+>   drive reads in 40-50x bursts and keeps the 11.9 s buffer full. This disc has no CD-TEXT. With Wi-Fi on, the MusicBrainz
+>   lookup found its album, artist and track titles, and Cover Art Archive its cover (photos in the README gallery).
 > - **Data CD:** ISO 9660 + Joliet mounted at `/cd`, folders and an M3U listed, MP3s (44.1 kHz) played. Playing the
 >   top of the disc queues all 185 files of its 10 folders; next, previous and jumping in the queue work.
 > - **Screens:** MEDIA tab, CD page, fullscreen view and queue open and update without errors.
 > - **microSD with Wi-Fi connected** mounts (it could not before: see internal RAM below).
 >
 > Not tried yet: whether the sound is right by ear, eject / speed / seek on the drive, USB sticks, playing from microSD,
-> FLAC / AAC / WAV files, MusicBrainz / Cover Art Archive, a USB hub with the RTL-SDR and the drive together,
+> FLAC / AAC / WAV files, a USB hub with the RTL-SDR and the drive together,
 > getting the radio back after a media session with a dongle plugged in, and tapping and dragging the world map by
 > hand (it was driven from the serial console; web radio itself is tried, see below).
 >
@@ -56,7 +56,7 @@ Now Playing panel and one bottom bar (EQ, outputs, volume).
 
 | Card | State in this firmware | What it does |
 |---|---|---|
-| **Audio CD** | built, untested | USB CD/DVD drive (behind a USB-IDE/SATA bridge). TOC, CD-TEXT, gapless playback, shuffle, repeat (off / all / one), autoplay on insert, eject / close, spin-down after `CONFIG_SDR7B_CD_SPINDOWN_S` (120 s), read speed, de-emphasis, MusicBrainz + Cover Art Archive lookup with a cache on the microSD card. A data disc (ISO 9660 / Joliet / Rock Ridge / UDF) is mounted read-only at `/cd`. |
+| **Audio CD** | works (tested 2026-12-07) | USB CD/DVD drive (behind a USB-IDE/SATA bridge). TOC, CD-TEXT, gapless playback, shuffle, repeat (off / all / one), autoplay on insert, eject / close, spin-down after `CONFIG_SDR7B_CD_SPINDOWN_S` (120 s), read speed, de-emphasis, MusicBrainz + Cover Art Archive lookup with a cache on the microSD card. A data disc (ISO 9660 / Joliet / Rock Ridge / UDF) is mounted read-only at `/cd`. |
 | **USB** | built, untested | USB stick or card reader with FAT12/16/32, mounted at `/usb`. exFAT is not enabled. |
 | **SD** | built, untested | microSD card (`/sdcard`), the same mount as SSTV and TV snapshots. |
 | **AirPlay** | works (tested 2026-11-28) | the existing AirPlay receiver ([NETWORK.md](NETWORK.md)). The card opens its page. |

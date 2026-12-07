@@ -393,10 +393,11 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
 - **The rev1 image** is built but has not been tested on a rev1 board.
 - **Media centre (MEDIA tab):** tested on a PC (CD play logic, tag and PCM parsers, filters, meters, station list
   parser, world map: 869 checks) and partly on the board:
-  - An Audio CD and MP3s from a data CD play from an ASUS USB DVD writer.
+  - An Audio CD and MP3s from a data CD play from an ASUS USB DVD writer. MusicBrainz and Cover Art Archive found
+    the CD's album, titles and cover.
   - World radio: the station list loads (23 206 stations) and MP3 and AAC stations play over http and https. The map
     was driven from the serial console; tapping and dragging it by hand is not tried yet.
-  - USB sticks, the microSD card as a music source, other file formats, MusicBrainz and USB hubs are not tried yet.
+  - USB sticks, the microSD card as a music source, other file formats and USB hubs are not tried yet.
   - Output is always resampled to 48 kHz, so it is **not bit-perfect**.
 - **Network:** tested on the board: Wi-Fi, the web remote control, AirPlay from an iPhone (a 5-minute run with
   0 packets lost) and DLNA with URLs from a PC. Not tried yet: favourites and DLNA from an Android app. The web
