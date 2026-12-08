@@ -1,12 +1,6 @@
 # SDR7B – ESP32-P4 SDR & Media Center
 
-A standalone RTL-SDR receiver for the **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B**.
-Plug an RTL-SDR dongle into the board's USB-A port and you get FM radio with RDS, DAB+
-digital radio, analog TV, SSTV pictures, aircraft and ship tracking and more, on a 7" touch
-screen.
-It is also a media centre: Audio CDs from a USB drive, music files, internet radio from a world map, AirPlay and
-DLNA.
-No PC, phone or network needed for the radio.
+A standalone RTL-SDR receiver and multimedia center for the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B, powered entirely by ESP32-P4 — no Linux or Raspberry Pi required.
 
 ![DAB+ with slideshow](gallery/dab-number1-fm-slideshow.jpg)
 
