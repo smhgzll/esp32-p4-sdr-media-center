@@ -1,4 +1,4 @@
-# sdr7b
+# SDR7B – ESP32-P4 SDR & Media Center
 
 A standalone RTL-SDR receiver for the **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B**.
 Plug an RTL-SDR dongle into the board's USB-A port and you get FM radio with RDS, DAB+
