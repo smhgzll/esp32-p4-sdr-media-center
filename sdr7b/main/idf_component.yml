@@ -10,8 +10,8 @@ dependencies:
     version: "^1.5.0"
   esp_rtl_sdr:
     git: https://github.com/hardcoreerik/esp-rtl-sdr.git
-    # v0.9.4 tag
-    version: 43474869e061a78c209091f9b3a65c498ae64fb4
+    # v0.99 tag
+    version: f24844cf579fab1b74137edc80901f1c502cc478
   # Bluetooth audio through the ESP32-C6: esp_hosted 1.4.0 comes from components/espressif__esp_hosted (the patched
   # copy of esp32-p4-c6-le-audio plus sdr7b patches, see its PATCHES.md); esp_wifi_remote is needed for its channel
   # registration; Wi-Fi itself (wifi_manager.c) uses it too.

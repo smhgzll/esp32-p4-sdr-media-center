@@ -93,7 +93,8 @@ static double goertzel_db(const float *x, int n, int stride, double f)
     return 10 * log10((s1 * s1 + s2 * s2 - c * s1 * s2) / n / n + 1e-20);
 }
 
-static int run_fm_stereo(int pilot)
+/* mono: 0 stereo, 1 switched to mono, 2 mono for the first 0.5 s, then back to stereo */
+static int run_fm_stereo(int pilot, int mono)
 {
     const int n = FS * 1.5;
     uint8_t *iq = malloc(2 * (size_t)n);
@@ -115,6 +116,7 @@ static int run_fm_stereo(int pilot)
     size_t na = 0;
     for (int off = 0; off < n * 2; off += 16384) {
         int len = (n * 2 - off) < 16384 ? (n * 2 - off) : 16384;
+        dsp_chain_set_mono(d, mono == 1 || (mono == 2 && off < FS));
         na += dsp_chain_process(d, iq + off, len, a + 2 * na, 80000 - na);
     }
     const int skip = DSP_AUDIO_RATE, m = (int)na - skip; /* after 1 s */
@@ -122,13 +124,13 @@ static int run_fm_stereo(int pilot)
     double l1k = goertzel_db(x, m, 2, 1000), l400 = goertzel_db(x, m, 2, 400);
     double r1k = goertzel_db(x + 1, m, 2, 1000), r400 = goertzel_db(x + 1, m, 2, 400);
     int ok;
-    if (pilot) {
+    if (pilot && mono != 1) {
         ok = dsp_chain_stereo(d) && (l1k - r1k) > 25 && (r400 - l400) > 25;
-        printf("%-34s pilot %.3f stereo %d  sep L %.1f dB R %.1f dB  %s\n", "WFM stereo separation",
+        printf("%-34s pilot %.3f stereo %d  sep L %.1f dB R %.1f dB  %s\n", mono ? "WFM stereo again after mono" : "WFM stereo separation",
                dsp_chain_pilot_level(d), dsp_chain_stereo(d), l1k - r1k, r400 - l400, ok ? "PASS" : "FAIL");
     } else {
         ok = !dsp_chain_stereo(d) && fabs(l1k - r1k) < 0.5 && fabs(l400 - r400) < 0.5;
-        printf("%-34s stereo %d  L-R diff %.2f / %.2f dB  %s\n", "WFM without pilot -> mono",
+        printf("%-34s stereo %d  L-R diff %.2f / %.2f dB  %s\n", mono ? "WFM switched to mono" : "WFM without pilot -> mono",
                dsp_chain_stereo(d), l1k - r1k, l400 - r400, ok ? "PASS" : "FAIL");
     }
     dsp_chain_destroy(d); free(iq); free(a);
@@ -183,6 +185,68 @@ static int run_spectrum(void) {
     return ok;
 }
 
+/* Zoomed view: two tones 200 Hz apart near the view centre are separate peaks at the right place and level, and a
+ * strong signal outside the view leaves no image in it. */
+static void zoom_tap(void *ctx, const cf32_t *x, uint32_t n) { spectrum_zoom_push(ctx, x, n); }
+
+/* chain: fed from the receive chain (240 kHz around a channel 3 kHz below the view centre) instead of the raw IQ */
+static int run_zoom(int zoom, int chain) {
+    spectrum_zoom_t *z = spectrum_zoom_create();
+    const int32_t view = 240000;
+    const double span = (double)FS / zoom, bin = span / DSP_FFT_SIZE;
+    const double f1 = view + 0.2 * span, f2 = f1 + 8 * bin; /* in view */
+    const double fo = view + 0.8 * span;                    /* out of view; folds to -0.2 span (+ 1 span) if not filtered */
+    const int n = 8192, blocks = 12;
+    uint8_t *iq = malloc(2 * n);
+    double p1 = 0, p2 = 0, po = 0;
+    int frames = 0;
+    const int32_t vfo = view - 3000;
+    dsp_chain_t *d = dsp_chain_create();
+    dsp_chain_set_mode(d, zoom == 8 ? DEMOD_WFM : DEMOD_USB);
+    dsp_chain_set_offset(d, vfo);
+    float *audio = malloc(sizeof(float) * 2 * 2048);
+    spectrum_zoom_set(z, zoom, chain ? DSP_MID_RATE : FS, chain ? view - vfo : view);
+    const int has_out = fo < FS / 2;
+    for (int b = 0; b < blocks; b++) {
+        for (int i = 0; i < n; i++) {
+            const double re = 0.2 * cos(p1) + 0.02 * cos(p2) + (has_out ? 0.5 * cos(po) : 0);
+            const double im = 0.2 * sin(p1) + 0.02 * sin(p2) + (has_out ? 0.5 * sin(po) : 0);
+            iq[2 * i] = q8(re);
+            iq[2 * i + 1] = q8(im);
+            p1 += 2 * M_PI * f1 / FS; p2 += 2 * M_PI * f2 / FS; po += 2 * M_PI * fo / FS;
+        }
+        const int div = chain ? 4 : 1;
+        const int wanted = spectrum_zoom_begin(z, n / div, FS / 25 / div);
+        if (chain) {
+            if (b == blocks / 2) { /* retuned while running: must not be visible */
+                dsp_chain_set_offset(d, vfo + 1000);
+                spectrum_zoom_shift(z, view - vfo - 1000);
+            }
+            dsp_chain_set_mid_tap(d, wanted ? zoom_tap : NULL, z);
+            dsp_chain_process(d, iq, 2 * n, audio, 2048);
+        } else if (wanted) {
+            spectrum_zoom_push_iq(z, iq, n);
+        }
+        frames += spectrum_zoom_finish(z);
+    }
+    float db[DSP_FFT_SIZE];
+    spectrum_zoom_get_db(z, db);
+    const int e1 = DSP_FFT_SIZE / 2 + (int)lround(0.2 * DSP_FFT_SIZE), e2 = e1 + 8;
+    int pk = 0;
+    for (int k = 0; k < DSP_FFT_SIZE; k++) if (db[k] > db[pk]) pk = k;
+    float other = -200; /* strongest thing in the visible part away from the two tones */
+    for (int k = 40; k < DSP_FFT_SIZE - 40; k++) if (abs(k - e1) > 14 && db[k] > other) other = db[k];
+    int ok = frames == 2 && abs(pk - e1) <= 1 && fabs(db[pk] + 14.0) < 1.5 && db[e2] > -35.5 && db[e2] < -32 &&
+             db[e1 + 4] < db[e2] - 10 && other < (chain ? -60 : -65);
+    char name[64];
+    snprintf(name, sizeof(name), "zoom x%d (%.0f kHz)%s", zoom, span / 1000, chain ? " from the chain" : "");
+    printf("%-34s peaks %.1f / %.1f dBFS, rest %.1f dB, %d frames  %s\n", name, db[pk], db[e2], other, frames, ok ? "PASS" : "FAIL");
+    free(iq);
+    free(audio);
+    dsp_chain_destroy(d);
+    return ok;
+}
+
 int main(void) {
     int ok = 1;
     ok &= run("WFM  +240k offset, 1 kHz",  DEMOD_WFM, SIG_FM_WIDE,   240000, 240000, TONE, 20);
@@ -192,10 +256,18 @@ int main(void) {
     ok &= run("USB  +240k, 1.2 kHz tone",  DEMOD_USB, SIG_SSB_UPPER, 240000, 240000, 1200, 20);
     ok &= run("LSB  +240k, 1.2 kHz tone",  DEMOD_LSB, SIG_SSB_LOWER, 240000, 240000, 1200, 20);
     ok &= run("NFM  mistuned 2 kHz",       DEMOD_NFM, SIG_FM_NARROW, 242000, 240000, TONE, 10);
-    ok &= run_fm_stereo(1);
-    ok &= run_fm_stereo(0);
+    ok &= run_fm_stereo(1, 0);
+    ok &= run_fm_stereo(0, 0);
+    ok &= run_fm_stereo(1, 1);
+    ok &= run_fm_stereo(1, 2);
     ok &= run_ssb_rejection();
     ok &= run_spectrum();
+    for (int z = 2; z <= DSP_ZOOM_MAX; z *= 2) {
+        ok &= run_zoom(z, 0);
+        if (z >= 8) {
+            ok &= run_zoom(z, 1);
+        }
+    }
     printf("%s\n", ok ? "ALL PASS" : "SOME FAILED");
     return ok ? 0 : 1;
 }

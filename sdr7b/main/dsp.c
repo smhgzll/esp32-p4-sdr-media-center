@@ -64,6 +64,8 @@ struct dsp_chain {
     float pil_i, pil_q; /* low-passed pilot mixer products */
     float lock_lp;      /* 0..1 lock quality */
     bool stereo;        /* decoding L-R */
+    bool mono;          /* the user wants L+R only */
+    bool diff_stale;    /* the L-R filter was left out */
     float blend;        /* 0 = mono .. 1 = full stereo (ramped) */
     float deemph_d;     /* de-emphasis state of L-R */
     float *diff;        /* scratch, L-R at 240k */
@@ -73,6 +75,8 @@ struct dsp_chain {
     void *mpx_ctx;
     dsp_tap_fn raw_tap;
     void *raw_ctx;
+    dsp_mid_fn mid_tap;
+    void *mid_ctx;
 
     /* scratch */
     float *raw;
@@ -285,6 +289,12 @@ static float block_power(const cf32_t *x, int n)
     return n ? p / n : 0.0f;
 }
 
+void dsp_chain_set_mid_tap(dsp_chain_t *d, dsp_mid_fn fn, void *ctx)
+{
+    d->mid_tap = fn;
+    d->mid_ctx = ctx;
+}
+
 size_t dsp_chain_process(dsp_chain_t *d, const uint8_t *iq, size_t bytes,
                          float *audio, size_t max_audio)
 {
@@ -317,6 +327,9 @@ size_t dsp_chain_process(dsp_chain_t *d, const uint8_t *iq, size_t bytes,
 
         if (d->mode == DEMOD_WFM) {
             const int nm = cfir_run(&d->wfm_s1, mix, n, d->mid);
+            if (d->mid_tap) {
+                d->mid_tap(d->mid_ctx, d->mid, nm);
+            }
             pow_acc += block_power(d->mid, nm) * nm;
             pow_n += nm;
             /* discriminator (1.0 = 75 kHz deviation), pilot PLL, L-R mixer and
@@ -381,10 +394,21 @@ size_t dsp_chain_process(dsp_chain_t *d, const uint8_t *iq, size_t bytes,
                 d->mpx_tap(d->mpx_ctx, d->raw, nm);
             }
             float tmp[CHUNK_MAX / 5 + 8], tmpd[CHUNK_MAX / 5 + 8];
-            const int na = rfir_run(&d->wfm_audio, d->real, nm, tmp);
-            rfir_run(&d->wfm_diff, d->diff, nm, tmpd);
-            const float target = d->stereo ? 1.0f : 0.0f;
+            const float target = d->stereo && !d->mono ? 1.0f : 0.0f;
             float b = d->blend;
+            const bool diff_on = target > 0.0f || b > 0.001f;
+            if (diff_on && d->diff_stale) {
+                /* take over the fill (= decimation phase) of the other filter; what it holds is inaudible at blend 0 */
+                d->wfm_diff.fill = d->wfm_audio.fill;
+                memcpy(d->wfm_diff.buf, d->wfm_audio.buf, sizeof(float) * d->wfm_audio.fill);
+            }
+            d->diff_stale = !diff_on;
+            const int na = rfir_run(&d->wfm_audio, d->real, nm, tmp);
+            if (diff_on) {
+                rfir_run(&d->wfm_diff, d->diff, nm, tmpd);
+            } else {
+                memset(tmpd, 0, sizeof(float) * na);
+            }
             for (int i = 0; i < na && produced < max_audio; i++) {
                 b += 0.0005f * (target - b); /* ~40 ms cross-fade */
                 const float s_ = tmp[i] * 0.9f, df = tmpd[i] * 0.9f * b;
@@ -398,6 +422,9 @@ size_t dsp_chain_process(dsp_chain_t *d, const uint8_t *iq, size_t bytes,
 
         /* narrow modes: 960k -> 240k -> 48k */
         const int nm = cfir_run(&d->nb_s1, mix, n, d->mid);
+        if (d->mid_tap) {
+            d->mid_tap(d->mid_ctx, d->mid, nm);
+        }
         const int nl = cfir_run(&d->nb_s2, d->mid, nm, d->low);
         if (nl == 0) {
             continue;
@@ -488,7 +515,12 @@ size_t dsp_chain_process(dsp_chain_t *d, const uint8_t *iq, size_t bytes,
 
 bool dsp_chain_stereo(const dsp_chain_t *d)
 {
-    return d->mode == DEMOD_WFM && d->stereo;
+    return d->mode == DEMOD_WFM && d->stereo && !d->mono;
+}
+
+void dsp_chain_set_mono(dsp_chain_t *d, bool mono)
+{
+    d->mono = mono;
 }
 
 float dsp_chain_pilot_level(const dsp_chain_t *d)
@@ -510,16 +542,36 @@ struct spectrum {
     portMUX_TYPE lock;
 };
 
+#define ZOOM_FFT    (2 * DSP_FFT_SIZE)
+
 static bool s_fft_ready;
+
+/* 10 log10(x) for x > 0, error below 0.03 dB: log10f() of every bin cost more than a percent of the core */
+static inline float fast_db(float x)
+{
+    union { float f; uint32_t u; } v = {.f = x};
+    const float e = (float)((int)(v.u >> 23) - 127);
+    v.u = (v.u & 0x007FFFFFu) | 0x3F800000u;
+    return 3.01029996f * (e + (v.f * (2.0f - v.f * (1.0f / 3.0f)) - 1.6666667f));
+}
+
+static bool fft_prepare(void)
+{
+    if (!s_fft_ready) {
+        /* the twiddle table is in bit-reversed order, so one table made for the largest size serves all smaller ones */
+        if (dsps_fft2r_init_fc32(NULL, ZOOM_FFT) != ESP_OK) {
+            ESP_LOGE(TAG, "fft init failed");
+            return false;
+        }
+        s_fft_ready = true;
+    }
+    return true;
+}
 
 spectrum_t *spectrum_create(void)
 {
-    if (!s_fft_ready) {
-        if (dsps_fft2r_init_fc32(NULL, DSP_FFT_SIZE) != ESP_OK) {
-            ESP_LOGE(TAG, "fft init failed");
-            return NULL;
-        }
-        s_fft_ready = true;
+    if (!fft_prepare()) {
+        return NULL;
     }
     spectrum_t *s = ialloc(sizeof(*s));
     if (!s) {
@@ -578,7 +630,7 @@ bool spectrum_feed(spectrum_t *s, const uint8_t *iq, size_t bytes, uint32_t inte
 
     /* work[] is free now: build the dB frame there, then publish it. */
     for (int k = 0; k < DSP_FFT_SIZE; k++) {
-        w[k] = 10.0f * log10f(s->avg[k] + 1e-12f);
+        w[k] = fast_db(s->avg[k] + 1e-12f);
     }
     portENTER_CRITICAL(&s->lock);
     memcpy(s->db, w, sizeof(float) * DSP_FFT_SIZE);
@@ -591,4 +643,241 @@ void spectrum_get_db(spectrum_t *s, float *out_db)
     portENTER_CRITICAL(&s->lock);
     memcpy(out_db, s->db, sizeof(float) * DSP_FFT_SIZE);
     portEXIT_CRITICAL(&s->lock);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Zoomed spectrum                                                          */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * Half-band decimator by 2 (19 taps, 9 of them zero). Only the middle half of
+ * its output band is shown in the end, so it has to be flat up to 1/8 of its
+ * input rate and to stop from 3/8 on: 0.001 dB ripple, 74 dB rejection.
+ */
+#define HB_TAPS     19
+#define HB_HIST     (HB_TAPS - 1)
+#define ZCHUNK      256         /* complex samples per pass through the chain */
+#define ZSTAGES     4           /* 960k -> 60k for zoom 32 */
+
+typedef struct {
+    cf32_t buf[HB_HIST + 1 + ZCHUNK];
+    int fill;
+} hband_t;
+
+struct spectrum_zoom {
+    uint32_t rate;          /* of the input */
+    int stages;             /* the FFT runs on twice the view: rate / 2^stages */
+    cf32_t ph, rot;         /* shift of the view centre to 0 Hz */
+    hband_t hb[ZSTAGES];
+    cf32_t hist[ZOOM_FFT];  /* ring of decimated samples */
+    uint32_t pos;           /* next write */
+    uint32_t fill;
+    uint32_t since;         /* input samples since the last frame */
+    uint32_t interval;
+    bool primed;
+    bool skipped;           /* input was left out: filters and ring are stale */
+    float *win;
+    float *work;
+    float avg[DSP_FFT_SIZE];
+    float db[DSP_FFT_SIZE];
+    portMUX_TYPE lock;
+};
+
+static int hband_run(hband_t *h, const cf32_t *in, int n, cf32_t *out)
+{
+    static const float c1 = 0.30664009f, c3 = -0.07522841f, c5 = 0.02349296f, c7 = -0.00550847f, c9 = 0.00060383f;
+    memcpy(h->buf + h->fill, in, sizeof(cf32_t) * n);
+    h->fill += n;
+    int s = 0, nout = 0;
+    for (; s + HB_TAPS <= h->fill; s += 2) {
+        const cf32_t *x = h->buf + s + 9;
+        out[nout].re = 0.5f * x[0].re + c1 * (x[-1].re + x[1].re) + c3 * (x[-3].re + x[3].re) +
+                       c5 * (x[-5].re + x[5].re) + c7 * (x[-7].re + x[7].re) + c9 * (x[-9].re + x[9].re);
+        out[nout].im = 0.5f * x[0].im + c1 * (x[-1].im + x[1].im) + c3 * (x[-3].im + x[3].im) +
+                       c5 * (x[-5].im + x[5].im) + c7 * (x[-7].im + x[7].im) + c9 * (x[-9].im + x[9].im);
+        nout++;
+    }
+    h->fill -= s;
+    memmove(h->buf, h->buf + s, sizeof(cf32_t) * h->fill);
+    return nout;
+}
+
+static void zoom_restart(spectrum_zoom_t *z)
+{
+    for (int i = 0; i < ZSTAGES; i++) {
+        z->hb[i].fill = 0;
+    }
+    z->pos = 0;
+    z->fill = 0;
+    z->skipped = false;
+}
+
+spectrum_zoom_t *spectrum_zoom_create(void)
+{
+    if (!fft_prepare()) {
+        return NULL;
+    }
+    spectrum_zoom_t *z = ialloc(sizeof(*z));
+    if (!z) {
+        return NULL;
+    }
+    z->win = ialloc(sizeof(float) * ZOOM_FFT);
+    z->work = heap_caps_aligned_alloc(16, sizeof(float) * 2 * ZOOM_FFT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!z->win || !z->work) {
+        free(z->win);
+        free(z->work);
+        free(z);
+        return NULL;
+    }
+    dsps_wind_blackman_harris_f32(z->win, ZOOM_FFT);
+    portMUX_INITIALIZE(&z->lock);
+    spectrum_zoom_set(z, 2, DSP_IQ_RATE, 0);
+    return z;
+}
+
+void spectrum_zoom_shift(spectrum_zoom_t *z, int32_t offset_hz)
+{
+    const float w = -TWO_PI * (float)offset_hz / (float)z->rate;
+    z->rot.re = cosf(w);
+    z->rot.im = sinf(w);
+}
+
+void spectrum_zoom_set(spectrum_zoom_t *z, int zoom, uint32_t rate, int32_t offset_hz)
+{
+    z->rate = rate;
+    z->stages = 0;
+    while (z->stages < ZSTAGES && (rate >> (z->stages + 1)) >= 2u * DSP_IQ_RATE / (uint32_t)zoom) {
+        z->stages++;
+    }
+    z->ph.re = 1.0f;
+    z->ph.im = 0.0f;
+    spectrum_zoom_shift(z, offset_hz);
+    z->primed = false;
+    z->since = 0;
+    zoom_restart(z);
+}
+
+void spectrum_zoom_gap(spectrum_zoom_t *z)
+{
+    zoom_restart(z);
+}
+
+/* Up to ZCHUNK shifted samples in a[] (overwritten) through the decimators into the ring. */
+static void zoom_decimate(spectrum_zoom_t *z, cf32_t *a, int k)
+{
+    cf32_t b[ZCHUNK / 2 + 1];
+    cf32_t *x = a, *y = b;
+    for (int s = 0; s < z->stages; s++) {
+        k = hband_run(&z->hb[s], x, k, y);
+        cf32_t *t = x;
+        x = y;
+        y = t;
+    }
+    for (int i = 0; i < k; i++) {
+        z->hist[z->pos] = x[i];
+        z->pos = (z->pos + 1) % ZOOM_FFT;
+    }
+    z->fill = z->fill + k > ZOOM_FFT ? ZOOM_FFT : z->fill + k;
+}
+
+static inline cf32_t zoom_mix(float re, float im, cf32_t *ph, const cf32_t rot)
+{
+    const cf32_t y = {re * ph->re - im * ph->im, re * ph->im + im * ph->re};
+    const float t = ph->re * rot.re - ph->im * rot.im;
+    ph->im = ph->re * rot.im + ph->im * rot.re;
+    ph->re = t;
+    return y;
+}
+
+void spectrum_zoom_push_iq(spectrum_zoom_t *z, const uint8_t *iq, uint32_t n)
+{
+    cf32_t a[ZCHUNK];
+    while (n) {
+        const int m = n > ZCHUNK ? ZCHUNK : (int)n;
+        cf32_t ph = z->ph;
+        for (int i = 0; i < m; i++) {
+            a[i] = zoom_mix(((float)iq[2 * i] - 127.5f) * (1.0f / 127.5f),
+                            ((float)iq[2 * i + 1] - 127.5f) * (1.0f / 127.5f), &ph, z->rot);
+        }
+        renorm_ph(&ph);
+        z->ph = ph;
+        zoom_decimate(z, a, m);
+        iq += 2 * m;
+        n -= m;
+    }
+}
+
+void spectrum_zoom_push(spectrum_zoom_t *z, const cf32_t *x, uint32_t n)
+{
+    cf32_t a[ZCHUNK];
+    while (n) {
+        const int m = n > ZCHUNK ? ZCHUNK : (int)n;
+        cf32_t ph = z->ph;
+        for (int i = 0; i < m; i++) {
+            a[i] = zoom_mix(x[i].re, x[i].im, &ph, z->rot);
+        }
+        renorm_ph(&ph);
+        z->ph = ph;
+        zoom_decimate(z, a, m);
+        x += m;
+        n -= m;
+    }
+}
+
+bool spectrum_zoom_begin(spectrum_zoom_t *z, uint32_t n, uint32_t interval)
+{
+    /* input one transform needs, with the settling of the filters */
+    const uint32_t need = (uint32_t)(ZOOM_FFT + 2 * HB_TAPS) << z->stages;
+    const uint32_t before = z->since;
+    z->since += n;
+    z->interval = interval;
+    if (before + n + need <= interval) {
+        z->skipped = true;
+        return false;
+    }
+    if (z->skipped) {
+        zoom_restart(z);
+    }
+    return true;
+}
+
+bool spectrum_zoom_finish(spectrum_zoom_t *z)
+{
+    if (z->since < z->interval || z->fill < ZOOM_FFT || z->skipped) {
+        return false;
+    }
+    z->since = 0;
+
+    float *w = z->work;
+    for (int i = 0; i < ZOOM_FFT; i++) {
+        const cf32_t *x = &z->hist[(z->pos + i) % ZOOM_FFT]; /* oldest first */
+        w[2 * i] = x->re * z->win[i];
+        w[2 * i + 1] = x->im * z->win[i];
+    }
+    dsps_fft2r_fc32(w, ZOOM_FFT);
+    dsps_bit_rev_fc32(w, ZOOM_FFT);
+
+    const float norm = 1.0f / ((float)ZOOM_FFT * 0.36f); /* as in spectrum_feed() */
+    const float a = z->primed ? 0.35f : 1.0f;
+    for (int k = 0; k < DSP_FFT_SIZE; k++) {
+        const int src = (k - DSP_FFT_SIZE / 2 + ZOOM_FFT) % ZOOM_FFT; /* the middle half, fft-shifted */
+        const float re = w[2 * src] * norm;
+        const float im = w[2 * src + 1] * norm;
+        z->avg[k] += a * (re * re + im * im - z->avg[k]);
+    }
+    z->primed = true;
+    for (int k = 0; k < DSP_FFT_SIZE; k++) {
+        w[k] = fast_db(z->avg[k] + 1e-14f);
+    }
+    portENTER_CRITICAL(&z->lock);
+    memcpy(z->db, w, sizeof(float) * DSP_FFT_SIZE);
+    portEXIT_CRITICAL(&z->lock);
+    return true;
+}
+
+void spectrum_zoom_get_db(spectrum_zoom_t *z, float *out_db)
+{
+    portENTER_CRITICAL(&z->lock);
+    memcpy(out_db, z->db, sizeof(float) * DSP_FFT_SIZE);
+    portEXIT_CRITICAL(&z->lock);
 }

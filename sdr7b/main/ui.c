@@ -4,7 +4,8 @@
  *  [ RADIO | DAB+ | TV | AIRCRAFT | SHIPS | MESSAGES | 433 | SSTV | SETTINGS ]   tab bar
  *
  *  RADIO     frequency / RDS / status, spectrum + waterfall (tap = tune,
- *            drag = fine tune), mode, step, FREQ keypad, band presets,
+ *            drag = fine tune), mode, step, FREQ keypad, band presets, zoom,
+ *            waterfall size, touch lock,
  *            VOL / GAIN / SQL
  *  DAB+      ensemble scan, station list, now playing, slideshow, DLS, volume
  *  TV        analog TV picture (ui_atv.c)
@@ -57,10 +58,11 @@ static const char *TAG = "ui";
 
 #define INFO_H      60
 #define SPEC_Y      INFO_H
-#define SPEC_H      168
-#define WF_Y        (SPEC_Y + SPEC_H)
-#define WF_H        196
-#define CTRL_Y      (WF_Y + WF_H)
+#define PLOT_H      372                     /* spectrum + waterfall, whatever the split */
+#define CTRL_Y      (SPEC_Y + PLOT_H)
+#define VIEW_W      SCR_W                   /* spectrum + waterfall, 1 px per FFT bin */
+#define VIEW_BIN0   ((DSP_FFT_SIZE - VIEW_W) / 2)
+#define EDGE_GUARD  12                      /* px at the bottom of the tuning area, next to the buttons, that ignore a touch */
 #define DB_RANGE    70.0f
 #define MAX_TICKS   12
 
@@ -78,12 +80,17 @@ enum { TAB_RADIO, TAB_DAB, TAB_TV, TAB_ADSB, TAB_AIS, TAB_MEDIA, TAB_MSG, TAB_IS
 static lv_obj_t *s_tv;
 
 /* ---- radio tab ---- */
-static lv_obj_t *s_freq_lbl, *s_mode_lbl, *s_stereo_lbl, *s_smeter, *s_smeter_lbl;
+static lv_obj_t *s_freq_lbl, *s_mode_lbl, *s_smeter, *s_smeter_lbl;
 static lv_obj_t *s_info1, *s_info2, *s_info3;
 static lv_obj_t *s_spec_cv, *s_wf_cv, *s_banner, *s_banner_lbl;
 static lv_obj_t *s_mode_bm, *s_step_dd, *s_band_dd;
 static lv_obj_t *s_vol_sl, *s_vol_lbl, *s_gain_sl, *s_gain_lbl, *s_auto_sw, *s_sql_sl, *s_sql_lbl;
 static lv_obj_t *s_ticks[MAX_TICKS];
+static lv_obj_t *s_zoom_in_btn, *s_zoom_out_btn, *s_zoom_lbl, *s_lock_btn, *s_lock_lbl, *s_mono_btn;
+static const uint8_t k_wf_h[RADIO_WF_COUNT] = {200, 84, 0};
+static int s_spec_h, s_wf_h;        /* current split of PLOT_H */
+static int s_shown_wfall = -1;      /* radio_waterfall_t the layout was made for */
+static bool s_touch_lock;           /* taps and drags on the spectrum / waterfall do not tune */
 
 /* ---- decoder tabs ---- */
 static lv_obj_t *s_adsb_btn, *s_adsb_status, *s_adsb_table, *s_radar_cv, *s_radar_note;
@@ -119,9 +126,9 @@ static int s_sstv_w, s_sstv_h;
 /* ---- pixel buffers (PSRAM, cache-line aligned) ---- */
 static uint16_t *s_spec_buf, *s_wf_buf, *s_radar_buf;
 static uint16_t s_pal[256];
-static uint16_t s_fill_grad[SPEC_H];
+static uint16_t s_fill_grad[PLOT_H];
 static float s_db[DSP_FFT_SIZE];
-static int16_t s_ytop[SCR_W];
+static int16_t s_ytop[VIEW_W];
 static float s_floor = -90.0f;
 static bool s_floor_init;
 static uint32_t s_spec_seq;
@@ -140,6 +147,7 @@ static ais_vessel_t *s_ves;
 static int32_t s_press_x;
 static uint32_t s_press_vfo;
 static bool s_dragging;
+static bool s_press_ok;             /* the press may tune (not locked, not next to the buttons) */
 
 /* ---- message log views ---- */
 typedef struct {
@@ -156,9 +164,9 @@ static logview_t s_msg_view, s_ism_view;
 static char *s_log_text;        /* render buffer */
 #define LOG_TEXT_MAX (LOG_CACHE * (MSGLOG_TEXT_MAX + 24))
 
-static const uint32_t k_steps[] = {100, 1000, 5000, 6250, 8330, 9000, 10000, 12500, 25000, 50000, 100000, 1000000};
+static const uint32_t k_steps[] = {10, 100, 1000, 5000, 6250, 8330, 9000, 10000, 12500, 25000, 50000, 100000, 1000000};
 static const char *k_step_opts =
-    "100 Hz\n1 kHz\n5 kHz\n6.25 kHz\n8.33 kHz\n9 kHz\n10 kHz\n12.5 kHz\n25 kHz\n50 kHz\n100 kHz\n1 MHz";
+    "10 Hz\n100 Hz\n1 kHz\n5 kHz\n6.25 kHz\n8.33 kHz\n9 kHz\n10 kHz\n12.5 kHz\n25 kHz\n50 kHz\n100 kHz\n1 MHz";
 
 typedef struct {
     const char *name;
@@ -181,13 +189,27 @@ static const band_t k_bands[] = {
     {"CB 27 MHz", 27185000, DEMOD_AM, 10000},
     {"Shortwave 31m AM", 9500000, DEMOD_AM, 5000},
     {"Mediumwave AM", 999000, DEMOD_AM, 9000},
+    {"80m ham LSB", 3700000, DEMOD_LSB, 1000},
     {"40m ham LSB", 7100000, DEMOD_LSB, 1000},
+    {"30m ham USB (digital)", 10136000, DEMOD_USB, 1000},
     {"20m ham USB", 14200000, DEMOD_USB, 1000},
+    {"17m ham USB", 18130000, DEMOD_USB, 1000},
+    {"15m ham USB", 21250000, DEMOD_USB, 1000},
+    {"12m ham USB", 24950000, DEMOD_USB, 1000},
+    {"10m ham USB", 28500000, DEMOD_USB, 1000},
 };
 
 /* ------------------------------------------------------------------------ */
 /* Helpers                                                                  */
 /* ------------------------------------------------------------------------ */
+
+static void build_fill(void)
+{
+    for (int r = 0; r < s_spec_h; r++) {
+        const float t = (float)r / s_spec_h; /* 0 top .. 1 bottom */
+        s_fill_grad[r] = ui_col565(ui_mix_rgb(COL_PLOT_FILL, COL_PLOT_BG, (int)(150 * t)));
+    }
+}
 
 static void build_palettes(void)
 {
@@ -224,10 +246,7 @@ static void build_palettes(void)
         const uint8_t b = stops[k].b + u * (stops[k + 1].b - stops[k].b);
         s_pal[i] = RGB565(r, g, b);
     }
-    for (int r = 0; r < SPEC_H; r++) {
-        const float t = (float)r / SPEC_H; /* 0 top .. 1 bottom */
-        s_fill_grad[r] = ui_col565(ui_mix_rgb(COL_PLOT_FILL, COL_PLOT_BG, (int)(150 * t)));
-    }
+    build_fill();
 }
 
 static void fmt_freq(char *out, size_t n, uint32_t hz)
@@ -349,27 +368,34 @@ static lv_obj_t *make_table(lv_obj_t *parent, int x, int y, int w, int h, const 
 /* Spectrum + waterfall rendering                                           */
 /* ------------------------------------------------------------------------ */
 
-static void update_ticks(uint32_t center, uint32_t rate)
+/* center and span of the DSP_FFT_SIZE bins; the middle VIEW_W of them are on the screen */
+static void update_ticks(uint32_t center, uint32_t span)
 {
-    if (center == s_tick_center && rate == s_tick_rate) {
+    if (center == s_tick_center && span == s_tick_rate) {
         return;
     }
     s_tick_center = center;
-    s_tick_rate = rate;
-    const uint32_t span = rate;
-    const uint32_t tick = span > 1500000 ? 250000 : 100000;
-    const int64_t lo = (int64_t)center - span / 2;
-    int64_t f = ((lo + tick - 1) / tick) * tick;
+    s_tick_rate = span;
+    static const uint32_t k_tick[] = {1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000};
+    const float hz_per_px = (float)span / DSP_FFT_SIZE;
+    size_t t = 0;
+    while (t + 1 < sizeof(k_tick) / sizeof(k_tick[0]) && k_tick[t] / hz_per_px < 80.0f) {
+        t++;
+    }
+    const uint32_t tick = k_tick[t];
+    const char *fmt = tick % 10000 == 0 ? "%.2f" : tick % 1000 == 0 ? "%.3f" : "%.4f";
+    const int64_t lo = (int64_t)center - (int64_t)(VIEW_W / 2 * hz_per_px);
+    const int64_t hi = (int64_t)center + (int64_t)(VIEW_W / 2 * hz_per_px);
     int used = 0;
-    for (; f < lo + span && used < MAX_TICKS; f += tick) {
-        const int x = (int)((f - lo) * SCR_W / span);
-        if (x < 20 || x > SCR_W - 40) {
+    for (int64_t f = lo <= 0 ? tick : ((lo + tick - 1) / tick) * tick; f < hi && used < MAX_TICKS; f += tick) {
+        const int x = (int)((f - lo) / hz_per_px);
+        if (x < 28 || x > VIEW_W - 40) {
             continue;
         }
         char txt[16];
-        snprintf(txt, sizeof(txt), "%.2f", f / 1e6);
+        snprintf(txt, sizeof(txt), fmt, f / 1e6);
         lv_label_set_text(s_ticks[used], txt);
-        lv_obj_set_pos(s_ticks[used], x - 22, SPEC_Y + SPEC_H - 18);
+        lv_obj_set_pos(s_ticks[used], x - 25, SPEC_Y + s_spec_h - 18);
         lv_obj_remove_flag(s_ticks[used], LV_OBJ_FLAG_HIDDEN);
         used++;
     }
@@ -378,35 +404,84 @@ static void update_ticks(uint32_t center, uint32_t rate)
     }
 }
 
-static void render(uint32_t center, uint32_t rate)
+/* Keep the waterfall history under the right frequencies when the view moved or was zoomed. */
+static void waterfall_realign(uint32_t center, uint32_t span)
 {
-    const float hz_per_px = (float)rate / SCR_W;
+    const float hz_per_px = (float)span / DSP_FFT_SIZE;
+    if (span != s_wf_rate) {
+        uint16_t *row = s_wf_rate ? heap_caps_malloc(VIEW_W * sizeof(uint16_t), MALLOC_CAP_SPIRAM) : NULL;
+        int16_t *src = row ? heap_caps_malloc(VIEW_W * sizeof(int16_t), MALLOC_CAP_SPIRAM) : NULL;
+        if (src) {
+            const float old = (float)s_wf_rate / DSP_FFT_SIZE;
+            const float off = (float)((int64_t)center - (int64_t)s_wf_center);
+            for (int x = 0; x < VIEW_W; x++) {
+                const float o = (off + (x - VIEW_W / 2) * hz_per_px) / old + VIEW_W / 2;
+                src[x] = o >= 0 && o < VIEW_W ? (int16_t)o : -1;
+            }
+            for (int r = 0; r < s_wf_h; r++) {
+                uint16_t *px = s_wf_buf + r * VIEW_W;
+                memcpy(row, px, VIEW_W * sizeof(uint16_t));
+                for (int x = 0; x < VIEW_W; x++) {
+                    px[x] = src[x] >= 0 ? row[src[x]] : 0;
+                }
+            }
+        } else {
+            memset(s_wf_buf, 0, (size_t)VIEW_W * s_wf_h * sizeof(uint16_t));
+        }
+        free(src);
+        free(row);
+    } else if (center != s_wf_center) {
+        const int shift = (int)lroundf((float)((int64_t)center - (int64_t)s_wf_center) / hz_per_px);
+        for (int r = 0; r < s_wf_h; r++) {
+            uint16_t *row = s_wf_buf + r * VIEW_W;
+            if (abs(shift) >= VIEW_W) {
+                memset(row, 0, VIEW_W * 2);
+            } else if (shift > 0) {
+                memmove(row, row + shift, (VIEW_W - shift) * 2);
+                memset(row + VIEW_W - shift, 0, shift * 2);
+            } else if (shift < 0) {
+                memmove(row - shift, row, (VIEW_W + shift) * 2);
+                memset(row, 0, -shift * 2);
+            }
+        }
+    }
+    s_wf_rate = span;
+    s_wf_center = center;
+}
+
+static void render(uint32_t center, uint32_t span)
+{
+    const float hz_per_px = (float)span / DSP_FFT_SIZE;
+    const float *db = s_db + VIEW_BIN0;
+    const int h = s_spec_h;
 
     /* auto noise floor: the frame mean in dB tracks the floor well because
      * most bins are noise */
     float mean = 0;
-    for (int x = 0; x < SCR_W; x++) {
-        mean += s_db[x];
+    for (int x = 0; x < VIEW_W; x++) {
+        mean += db[x];
     }
-    mean /= SCR_W;
-    if (!s_floor_init) {
+    mean /= VIEW_W;
+    static uint32_t floor_span;
+    if (!s_floor_init || span != floor_span) { /* a narrower bin holds less noise: start over after a zoom */
         s_floor = mean;
         s_floor_init = true;
+        floor_span = span;
     }
     s_floor += 0.05f * (mean - s_floor);
     const float bottom = s_floor - 8.0f;
     const float scale = 1.0f / DB_RANGE;
 
-    for (int x = 0; x < SCR_W; x++) {
-        float v = (s_db[x] - bottom) * scale;
+    for (int x = 0; x < VIEW_W; x++) {
+        float v = (db[x] - bottom) * scale;
         v = v < 0 ? 0 : (v > 1 ? 1 : v);
-        s_ytop[x] = (int16_t)((SPEC_H - 1) - v * (SPEC_H - 1));
+        s_ytop[x] = (int16_t)((h - 1) - v * (h - 1));
     }
 
     /* channel overlay (listen app only) */
     const bool listen = s_st.app == RADIO_APP_LISTEN;
-    const int64_t lo = (int64_t)center - rate / 2;
-    const int vfo_x = listen ? (int)(((int64_t)s_st.vfo_hz - lo) / hz_per_px) : -1000;
+    const int vfo_x = listen ? VIEW_W / 2 + (int)lroundf((float)((int64_t)s_st.vfo_hz - (int64_t)center) / hz_per_px)
+                             : -1000000;
     const int half_bw = (int)(demod_mode_bandwidth(s_st.mode) / 2 / hz_per_px) + 1;
     int ch_lo = vfo_x - half_bw, ch_hi = vfo_x + half_bw;
     if (s_st.mode == DEMOD_USB) {
@@ -416,69 +491,105 @@ static void render(uint32_t center, uint32_t rate)
         ch_lo = vfo_x - 2 * half_bw;
         ch_hi = vfo_x;
     }
+    /* three stretches of columns: left of the channel, the channel, right of it */
+    int edge[4] = {0, ch_lo, ch_hi + 1, VIEW_W};
+    for (int i = 1; i < 3; i++) {
+        edge[i] = edge[i] < 0 ? 0 : edge[i] > VIEW_W ? VIEW_W : edge[i];
+    }
 
     const uint16_t bg = ui_col565(COL_PLOT_BG), bg_ch = ui_col565(ui_mix_rgb(COL_PLOT_BG, COL_ACCENT, 36)),
                    grid = ui_col565(COL_PLOT_GRID);
     const uint16_t fill_ch = ui_col565(ui_mix_rgb(COL_PLOT_FILL, COL_PLOT_TRACE, 110)),
                    trace = ui_col565(COL_PLOT_TRACE);
-    for (int r = 0; r < SPEC_H; r++) {
-        uint16_t *row = s_spec_buf + r * SCR_W;
-        const bool grid_row = (r % (SPEC_H / 7)) == 0;
-        const uint16_t fill = s_fill_grad[r];
-        for (int x = 0; x < SCR_W; x++) {
-            const bool in_ch = x >= ch_lo && x <= ch_hi;
-            if (r > s_ytop[x]) {
-                row[x] = in_ch ? fill_ch : fill;
-            } else if (r == s_ytop[x]) {
-                row[x] = trace;
-            } else {
-                row[x] = in_ch ? bg_ch : (grid_row ? grid : bg);
+    for (int r = 0; r < h; r++) {
+        uint16_t *row = s_spec_buf + r * VIEW_W;
+        const bool grid_row = (r % (h / 7)) == 0;
+        for (int i = 0; i < 3; i++) {
+            const uint16_t under = i == 1 ? fill_ch : s_fill_grad[r];
+            const uint16_t over = i == 1 ? bg_ch : grid_row ? grid : bg;
+            for (int x = edge[i]; x < edge[i + 1]; x++) {
+                const int y = s_ytop[x];
+                row[x] = r > y ? under : r == y ? trace : over;
             }
         }
     }
-    for (int r = 0; r < SPEC_H; r += 3) {
-        s_spec_buf[r * SCR_W + SCR_W / 2] = ui_col565(COL_DIM);
-    }
-    if (vfo_x >= 0 && vfo_x < SCR_W) {
-        for (int r = 0; r < SPEC_H; r++) {
-            s_spec_buf[r * SCR_W + vfo_x] = ui_col565(COL_BAD);
+    /* the tuner centre, where the dongle has its DC spike */
+    const int lo_x = listen ? VIEW_W / 2 + (int)lroundf((float)((int64_t)s_st.center_hz - (int64_t)center) / hz_per_px)
+                            : VIEW_W / 2;
+    if (lo_x >= 0 && lo_x < VIEW_W) {
+        const uint16_t dim = ui_col565(COL_DIM);
+        for (int r = 0; r < h; r += 3) {
+            s_spec_buf[r * VIEW_W + lo_x] = dim;
         }
     }
-    sync_cache(s_spec_buf, SCR_W * SPEC_H * 2);
+    if (vfo_x >= 0 && vfo_x < VIEW_W) {
+        const uint16_t mark = ui_col565(COL_BAD);
+        for (int r = 0; r < h; r++) {
+            s_spec_buf[r * VIEW_W + vfo_x] = mark;
+        }
+    }
+    sync_cache(s_spec_buf, VIEW_W * h * 2);
     lv_obj_invalidate(s_spec_cv);
 
-    /* waterfall: keep history aligned when the tuner centre moved */
-    if (rate != s_wf_rate) {
-        memset(s_wf_buf, 0, SCR_W * WF_H * 2);
-        s_wf_rate = rate;
-        s_wf_center = center;
-    }
-    if (s_wf_center && center != s_wf_center) {
-        const int shift = (int)(((int64_t)center - (int64_t)s_wf_center) / hz_per_px);
-        for (int r = 0; r < WF_H; r++) {
-            uint16_t *row = s_wf_buf + r * SCR_W;
-            if (abs(shift) >= SCR_W) {
-                memset(row, 0, SCR_W * 2);
-            } else if (shift > 0) {
-                memmove(row, row + shift, (SCR_W - shift) * 2);
-                memset(row + SCR_W - shift, 0, shift * 2);
-            } else if (shift < 0) {
-                memmove(row - shift, row, (SCR_W + shift) * 2);
-                memset(row, 0, -shift * 2);
-            }
+    if (s_wf_h) {
+        waterfall_realign(center, span);
+        memmove(s_wf_buf + VIEW_W, s_wf_buf, VIEW_W * (s_wf_h - 1) * 2);
+        for (int x = 0; x < VIEW_W; x++) {
+            float v = (db[x] - bottom) * scale;
+            v = v < 0 ? 0 : (v > 1 ? 1 : v);
+            s_wf_buf[x] = s_pal[(int)(v * 255.0f)];
         }
+        sync_cache(s_wf_buf, VIEW_W * s_wf_h * 2);
+        lv_obj_invalidate(s_wf_cv);
     }
-    s_wf_center = center;
-    memmove(s_wf_buf + SCR_W, s_wf_buf, SCR_W * (WF_H - 1) * 2);
-    for (int x = 0; x < SCR_W; x++) {
-        float v = (s_db[x] - bottom) * scale;
-        v = v < 0 ? 0 : (v > 1 ? 1 : v);
-        s_wf_buf[x] = s_pal[(int)(v * 255.0f)];
-    }
-    sync_cache(s_wf_buf, SCR_W * WF_H * 2);
-    lv_obj_invalidate(s_wf_cv);
 
-    update_ticks(center, rate);
+    update_ticks(center, span);
+}
+
+/* Split PLOT_H between spectrum and waterfall. */
+static void layout_plots(radio_waterfall_t size)
+{
+    const int old = s_shown_wfall < 0 ? 0 : s_wf_h;
+    s_shown_wfall = size;
+    s_wf_h = k_wf_h[size];
+    s_spec_h = PLOT_H - s_wf_h;
+    build_fill();
+    const uint16_t bg = ui_col565(COL_PLOT_BG);
+    for (int i = 0; i < VIEW_W * s_spec_h; i++) {
+        s_spec_buf[i] = bg;
+    }
+    sync_cache(s_spec_buf, (size_t)VIEW_W * s_spec_h * 2);
+    lv_canvas_set_buffer(s_spec_cv, s_spec_buf, VIEW_W, s_spec_h, LV_COLOR_FORMAT_RGB565);
+    if (s_wf_h > old) { /* rows that were not scrolled along */
+        memset(s_wf_buf + old * VIEW_W, 0, (size_t)VIEW_W * (s_wf_h - old) * 2);
+        sync_cache(s_wf_buf, (size_t)VIEW_W * s_wf_h * 2);
+    }
+    if (s_wf_h) {
+        lv_canvas_set_buffer(s_wf_cv, s_wf_buf, VIEW_W, s_wf_h, LV_COLOR_FORMAT_RGB565);
+        lv_obj_set_pos(s_wf_cv, 0, SPEC_Y + s_spec_h);
+        lv_obj_remove_flag(s_wf_cv, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_wf_cv, LV_OBJ_FLAG_HIDDEN);
+    }
+    s_tick_rate = 0; /* the labels sit at the bottom of the spectrum */
+}
+
+/* The spectrum buttons follow the state (which the console can change too). */
+static void refresh_plot_tools(void)
+{
+    if (s_st.waterfall != s_shown_wfall) {
+        layout_plots((radio_waterfall_t)s_st.waterfall);
+    }
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%dx", s_st.zoom ? s_st.zoom : 1);
+    set_text_if_changed(s_zoom_lbl, buf);
+    lv_obj_set_state(s_zoom_in_btn, LV_STATE_DISABLED, s_st.zoom >= DSP_ZOOM_MAX);
+    lv_obj_set_state(s_zoom_out_btn, LV_STATE_DISABLED, s_st.zoom <= 1);
+    button_set_text(s_lock_btn, s_touch_lock ? "Locked" : "Lock");
+    ui_btn_role(s_lock_btn, s_touch_lock ? UI_ROLE_PRIMARY : UI_ROLE_NORMAL);
+    if (lv_obj_has_flag(s_lock_lbl, LV_OBJ_FLAG_HIDDEN) == s_touch_lock) {
+        lv_obj_set_flag(s_lock_lbl, LV_OBJ_FLAG_HIDDEN, !s_touch_lock);
+    }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -492,23 +603,40 @@ static void status_line(char *buf, size_t n)
              (unsigned)s_st.app_drops, (unsigned)s_st.usb_overruns, (int)(s_st.dsp_load * 100));
 }
 
+static void refresh_mono_btn(void)
+{
+    if (lv_obj_has_flag(s_mono_btn, LV_OBJ_FLAG_HIDDEN) != (s_st.mode != DEMOD_WFM)) {
+        lv_obj_set_flag(s_mono_btn, LV_OBJ_FLAG_HIDDEN, s_st.mode != DEMOD_WFM);
+    }
+    button_set_text(s_mono_btn, s_st.mono ? "Mono" : "Stereo");
+    const lv_color_t c = s_st.mono ? ui_hex(COL_TEXT) : s_st.stereo ? ui_hex(COL_OK) : ui_hex(COL_DIM);
+    lv_obj_t *l = lv_obj_get_child(s_mono_btn, 0);
+    if (!lv_color_eq(lv_obj_get_style_text_color(l, 0), c)) {
+        lv_obj_set_style_text_color(l, c, 0);
+    }
+}
+
 static void refresh_radio(void)
 {
     char buf[200];
     fmt_freq(buf, sizeof(buf), s_st.vfo_hz);
     set_text_if_changed(s_freq_lbl, buf);
 
-    if (s_st.mode != s_shown_mode) {
+    const bool fresh = s_st.mode != s_shown_mode;
+    if (fresh) {
         s_shown_mode = s_st.mode;
         lv_buttonmatrix_set_button_ctrl(s_mode_bm, s_st.mode, LV_BUTTONMATRIX_CTRL_CHECKED);
         lv_label_set_text(s_mode_lbl, demod_mode_name(s_st.mode));
+    }
+    static uint32_t shown_step;
+    if ((s_st.step_hz != shown_step || fresh) && !lv_dropdown_is_open(s_step_dd)) { /* also set from the web page */
         const int si = step_index(s_st.step_hz);
         if (si >= 0) {
             lv_dropdown_set_selected(s_step_dd, si);
         }
+        shown_step = s_st.step_hz;
     }
-    set_text_if_changed(s_stereo_lbl, s_st.mode == DEMOD_WFM && s_st.stereo && s_st.app == RADIO_APP_LISTEN
-                                          ? "STEREO" : "");
+    refresh_mono_btn();
 
     /* S-meter */
     const int v = (int)s_st.channel_dbfs;
@@ -1623,11 +1751,8 @@ static void refresh_settings(void)
         snprintf(buf, sizeof(buf), "not set");
     }
     set_text_if_changed(s_loc_lbl, buf);
-    if (s_st.has_bias_tee) {
-        lv_obj_remove_state(s_bias_sw, LV_STATE_DISABLED);
-    } else {
-        lv_obj_add_state(s_bias_sw, LV_STATE_DISABLED);
-    }
+    lv_obj_set_state(s_bias_sw, LV_STATE_DISABLED, !s_st.has_bias_tee);
+    lv_obj_set_state(s_bias_sw, LV_STATE_CHECKED, s_st.bias_tee); /* off again after the dongle was unplugged */
 
     ui_wifi_status_text(buf, sizeof(buf));
     set_text_if_changed(s_wifi_lbl, buf);
@@ -1775,8 +1900,73 @@ static lv_draw_buf_t *shot_full(void)
     return scr;
 }
 
+/* ---- is the panel showing what LVGL drew? (console: fbcheck) ---- */
+static volatile int s_fbc_req;
+
+static void fb_check_step(void)
+{
+    void *fb[3];
+    if (!s_fbc_req || lv_display_get_default()->inv_p) { /* something is waiting to be drawn: next time */
+        return;
+    }
+    s_fbc_req = 0;
+    lv_draw_buf_t *b = shot_full();
+    if (!b || !ui_frame_buffers(fb)) {
+        printf("fbcheck: no memory or no frame buffers\n");
+        return;
+    }
+    int best = -1, n_best = INT32_MAX, box[4] = {0};
+    uint16_t is = 0, want = 0;
+    for (int i = 0; i < 6; i++) {
+        const bool turned = i >= 3; /* the adapter may turn the picture by 180 degrees without telling LVGL */
+        int n = 0, x1 = SCR_W, y1 = BSP_LCD_V_RES, x2 = -1, y2 = -1;
+        uint16_t pi = 0, pw = 0;
+        for (int y = 0; y < BSP_LCD_V_RES; y++) {
+            const uint16_t *w = (const uint16_t *)(b->data + (size_t)y * b->header.stride);
+            const uint16_t *f = (const uint16_t *)fb[i % 3] + (size_t)(turned ? BSP_LCD_V_RES - 1 - y : y) * SCR_W;
+            for (int x = 0; x < SCR_W; x++) {
+                const uint16_t p = f[turned ? SCR_W - 1 - x : x];
+                if (p != w[x]) {
+                    pi = p;
+                    pw = w[x];
+                    n++;
+                    x1 = x < x1 ? x : x1;
+                    x2 = x > x2 ? x : x2;
+                    y1 = y < y1 ? y : y1;
+                    y2 = y > y2 ? y : y2;
+                }
+            }
+        }
+        if (n < n_best) { /* the newest frame is the one that fits best */
+            n_best = n;
+            best = i;
+            box[0] = x1, box[1] = y1, box[2] = x2, box[3] = y2;
+            is = pi;
+            want = pw;
+        }
+    }
+    lv_draw_buf_destroy(b);
+    printf("fbcheck: buffer %d%s, %d pixels differ", best % 3, best >= 3 ? " (turned)" : "", n_best);
+    if (n_best) {
+        printf(" in %d,%d - %d,%d (shown %04x, drawn %04x)", box[0], box[1], box[2], box[3], is, want);
+    }
+    printf("\n");
+}
+
+void ui_fb_check(int rounds)
+{
+    for (int i = 0; i < rounds; i++) {
+        s_fbc_req = 1;
+        for (int t = 0; t < 100 && s_fbc_req; t++) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        vTaskDelay(pdMS_TO_TICKS(170));
+    }
+}
+
 static void take_shot(void)
 {
+    fb_check_step();
     if (s_shot_req) {
         s_shot = s_shot_req == 3 ? shot_full()
                                  : lv_snapshot_take(s_shot_req == 2 ? lv_layer_top() : lv_screen_active(),
@@ -1786,14 +1976,16 @@ static void take_shot(void)
 }
 
 /* ---- remote touch (web page): a second pointer input ---- */
-static volatile int16_t s_rt_x, s_rt_y;
+static volatile int16_t s_rt_x, s_rt_y, s_rt_dx, s_rt_dy;
+static volatile int s_rt_total = 1;
 static volatile int s_rt_reads; /* reads left with the pointer pressed */
 
 static void remote_read(lv_indev_t *indev, lv_indev_data_t *d)
 {
     (void)indev;
-    d->point.x = s_rt_x;
-    d->point.y = s_rt_y;
+    const int done = s_rt_total - s_rt_reads;
+    d->point.x = s_rt_x + s_rt_dx * done / s_rt_total;
+    d->point.y = s_rt_y + s_rt_dy * done / s_rt_total;
     if (s_rt_reads > 0) {
         d->state = LV_INDEV_STATE_PRESSED;
         s_rt_reads--;
@@ -1804,7 +1996,12 @@ static void remote_read(lv_indev_t *indev, lv_indev_data_t *d)
 
 void ui_remote_touch(int x, int y, int hold_ms)
 {
-    if (x < 0 || y < 0 || x >= SCR_W || y >= BSP_LCD_V_RES) {
+    ui_remote_drag(x, y, x, y, hold_ms);
+}
+
+void ui_remote_drag(int x, int y, int x2, int y2, int hold_ms)
+{
+    if (x < 0 || y < 0 || x >= SCR_W || y >= BSP_LCD_V_RES || x2 < 0 || y2 < 0 || x2 >= SCR_W || y2 >= BSP_LCD_V_RES) {
         return;
     }
     /* LVGL turns pointer points by the display rotation (they come from the panel): turn them back */
@@ -1812,11 +2009,16 @@ void ui_remote_touch(int x, int y, int hold_ms)
     if (disp && lv_display_get_rotation(disp) == LV_DISPLAY_ROTATION_180) {
         x = SCR_W - 1 - x;
         y = BSP_LCD_V_RES - 1 - y;
+        x2 = SCR_W - 1 - x2;
+        y2 = BSP_LCD_V_RES - 1 - y2;
     }
     s_rt_x = (int16_t)x;
     s_rt_y = (int16_t)y;
-    const int reads = hold_ms / 30;
-    s_rt_reads = reads < 3 ? 3 : reads;
+    s_rt_dx = (int16_t)(x2 - x);
+    s_rt_dy = (int16_t)(y2 - y);
+    const int reads = hold_ms / 30 < 3 ? 3 : hold_ms / 30;
+    s_rt_total = reads;
+    s_rt_reads = reads;
 }
 
 bool ui_tv_tab_active(void)
@@ -1835,8 +2037,9 @@ static void fast_timer_cb(lv_timer_t *t)
     if (lv_tabview_get_tab_active(s_tv) != TAB_RADIO) {
         return;
     }
+    refresh_plot_tools();
     uint32_t center, rate;
-    if (radio_get_spectrum(s_db, &center, &rate, &s_spec_seq)) {
+    if (radio_get_view(s_db, &center, &rate, &s_spec_seq)) {
         s_spec_center = center;
         s_spec_rate = rate;
         render(center, rate);
@@ -2008,31 +2211,74 @@ static void spectrum_touch_cb(lv_event_t *e)
     lv_point_t p;
     lv_indev_get_point(indev, &p);
     const uint32_t rate = s_spec_rate ? s_spec_rate : DSP_IQ_RATE;
-    const float hz_per_px = (float)rate / SCR_W;
+    const float hz_per_px = (float)rate / DSP_FFT_SIZE;
 
     if (code == LV_EVENT_PRESSED) {
+        s_press_ok = !s_touch_lock && p.y < TABBAR_H + CTRL_Y - EDGE_GUARD;
+        lv_obj_t *dds[2] = {s_step_dd, s_band_dd};
+        for (int i = 0; i < 2; i++) {
+            if (lv_dropdown_is_open(dds[i])) { /* this touch only puts the list away */
+                lv_dropdown_close(dds[i]);
+                s_press_ok = false;
+            }
+        }
         s_press_x = p.x;
         s_press_vfo = s_st.vfo_hz;
         s_dragging = false;
+    } else if (!s_press_ok) {
+        return;
     } else if (code == LV_EVENT_PRESSING) {
         const int32_t dx = p.x - s_press_x;
         if (!s_dragging && abs(dx) > 12) {
             s_dragging = true;
         }
         if (s_dragging) {
-            const uint32_t fine = (s_st.mode == DEMOD_USB || s_st.mode == DEMOD_LSB) ? 100 : 1000;
+            /* finer when zoomed in, so that the marker still follows the finger */
+            const uint32_t fine = (s_st.mode == DEMOD_USB || s_st.mode == DEMOD_LSB) ? (hz_per_px < 120 ? 10 : 100)
+                                                                                     : (hz_per_px < 240 ? 100 : 1000);
             radio_set_vfo(snap((uint32_t)((int64_t)s_press_vfo + (int64_t)(dx * hz_per_px)), fine));
         }
     } else if (code == LV_EVENT_RELEASED) {
         const uint32_t center = s_spec_center ? s_spec_center : s_st.center_hz;
         if (!s_dragging && center) {
-            const int64_t f = (int64_t)center + (int64_t)((p.x - SCR_W / 2) * hz_per_px);
+            const int64_t f = (int64_t)center + (int64_t)((p.x - VIEW_W / 2) * hz_per_px);
+            uint32_t step = s_st.step_hz;
+            while (step >= 100 && step > rate / 4) {
+                step /= 10; /* a step wider than the zoomed view would tune far from the finger */
+            }
             if (f > 0) {
-                radio_set_vfo(snap((uint32_t)f, s_st.step_hz));
+                radio_set_vfo(snap((uint32_t)f, step));
             }
         }
         s_dragging = false;
     }
+}
+
+static void zoom_cb(lv_event_t *e)
+{
+    const int z = s_st.zoom ? s_st.zoom : 1;
+    radio_set_zoom((intptr_t)lv_event_get_user_data(e) > 0 ? z * 2 : z / 2);
+}
+
+static void wfall_cb(lv_event_t *e)
+{
+    (void)e;
+    radio_set_waterfall((radio_waterfall_t)((s_st.waterfall + 1) % RADIO_WF_COUNT));
+}
+
+static void mono_cb(lv_event_t *e)
+{
+    (void)e;
+    s_st.mono = !s_st.mono;
+    radio_set_mono(s_st.mono);
+    refresh_mono_btn();
+}
+
+static void lock_cb(lv_event_t *e)
+{
+    (void)e;
+    s_touch_lock = !s_touch_lock;
+    refresh_plot_tools();
 }
 
 static void mode_cb(lv_event_t *e)
@@ -2341,10 +2587,13 @@ static void build_radio_tab(lv_obj_t *p)
     s_freq_lbl = make_label(p, &ui_font_48, 12, 4, "---.---.---");
     lv_obj_set_style_text_color(s_freq_lbl, ui_hex(COL_TEXT), 0);
     lv_obj_set_style_text_color(make_label(p, &ui_font_16, 340, 30, "MHz"), ui_hex(COL_DIM), 0);
-    s_mode_lbl = make_label(p, &ui_font_20, 400, 26, "WFM");
+    s_mode_lbl = make_label(p, &ui_font_20, 400, 34, "WFM");
     lv_obj_set_style_text_color(s_mode_lbl, ui_hex(COL_ACCENT), 0);
-    s_stereo_lbl = make_label(p, &ui_font_14, 400, 2, "");
-    lv_obj_set_style_text_color(s_stereo_lbl, ui_hex(COL_OK), 0);
+    /* shows what is heard and switches: "Stereo" is green while a station really plays in stereo */
+    s_mono_btn = make_button(p, 392, 4, 74, 28, "Stereo", mono_cb, NULL);
+    lv_obj_set_style_pad_all(s_mono_btn, 0, 0);
+    lv_obj_set_style_text_font(s_mono_btn, &ui_font_14, 0);
+    lv_obj_set_ext_click_area(s_mono_btn, 10);
 
     s_smeter = lv_bar_create(p);
     lv_obj_set_pos(s_smeter, 480, 10);
@@ -2367,21 +2616,25 @@ static void build_radio_tab(lv_obj_t *p)
     lv_obj_set_style_text_color(s_info3, ui_hex(COL_DIM), 0);
 
     /* spectrum + waterfall */
-    s_spec_cv = make_canvas(p, &s_spec_buf, 0, SPEC_Y, SCR_W, SPEC_H, true);
-    s_wf_cv = make_canvas(p, &s_wf_buf, 0, WF_Y, SCR_W, WF_H, true);
-    /* a rebuild (theme change) must not leave the old colours in the history */
-    memset(s_wf_buf, 0, (size_t)SCR_W * WF_H * sizeof(uint16_t));
-    sync_cache(s_wf_buf, (size_t)SCR_W * WF_H * sizeof(uint16_t));
+    s_spec_cv = make_canvas(p, &s_spec_buf, 0, SPEC_Y, VIEW_W, PLOT_H, true); /* buffers for the largest size */
+    s_wf_cv = make_canvas(p, &s_wf_buf, 0, SPEC_Y, VIEW_W, k_wf_h[RADIO_WF_NORMAL], true);
+    s_shown_wfall = -1; /* clears the history: a rebuild (theme change) must not leave the old colours in it */
     for (int i = 0; i < MAX_TICKS; i++) {
         s_ticks[i] = make_label(p, &ui_font_14, 0, 0, "");
-        lv_obj_set_style_text_color(s_ticks[i], ui_hex(COL_DIM), 0);
+        lv_obj_set_style_text_color(s_ticks[i], ui_hex(COL_TEXT), 0);
+        lv_obj_set_style_bg_color(s_ticks[i], ui_hex(COL_PLOT_BG), 0); /* readable over a strong signal too */
+        lv_obj_set_style_bg_opa(s_ticks[i], LV_OPA_60, 0);
+        lv_obj_set_style_pad_hor(s_ticks[i], 3, 0);
         lv_obj_add_flag(s_ticks[i], LV_OBJ_FLAG_HIDDEN);
     }
+
+    s_lock_lbl = make_label(p, &ui_font_14, 10, SPEC_Y + 8, "Touch tuning is locked");
+    lv_obj_set_style_text_color(s_lock_lbl, ui_hex(COL_DIM), 0);
 
     /* banner shown while ADS-B / AIS / ISM own the tuner */
     s_banner = lv_obj_create(p);
     lv_obj_set_size(s_banner, 620, 110);
-    lv_obj_set_pos(s_banner, (SCR_W - 620) / 2, WF_Y - 55);
+    lv_obj_set_pos(s_banner, (VIEW_W - 620) / 2, SPEC_Y + PLOT_H / 2 - 55);
     lv_obj_set_style_bg_color(s_banner, ui_hex(COL_CARD), 0);
     lv_obj_set_style_bg_opa(s_banner, LV_OPA_90, 0);
     lv_obj_remove_flag(s_banner, LV_OBJ_FLAG_SCROLLABLE);
@@ -2392,31 +2645,33 @@ static void build_radio_tab(lv_obj_t *p)
     lv_obj_align(bb, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_add_flag(s_banner, LV_OBJ_FLAG_HIDDEN);
 
-    /* row 1 */
-    const int r1 = CTRL_Y + 6;
+    /* row 1; zoom, waterfall and lock are down here and not on the pictures, where a finger beside them would tune */
+    const int r1 = CTRL_Y + 6, bh = 50;
     static const char *mode_map[] = {"WFM", "NFM", "AM", "USB", "LSB", ""};
     s_mode_bm = lv_buttonmatrix_create(p);
     lv_buttonmatrix_set_map(s_mode_bm, mode_map);
     lv_buttonmatrix_set_button_ctrl_all(s_mode_bm, LV_BUTTONMATRIX_CTRL_CHECKABLE);
     lv_buttonmatrix_set_one_checked(s_mode_bm, true);
     lv_obj_set_pos(s_mode_bm, 6, r1);
-    lv_obj_set_size(s_mode_bm, 362, 58);
+    lv_obj_set_size(s_mode_bm, 288, bh);
     lv_obj_add_event_cb(s_mode_bm, mode_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
-    make_button(p, 376, r1, 70, 58, LV_SYMBOL_LEFT, step_btn_cb, (void *)(intptr_t)-1);
-    make_button(p, 452, r1, 70, 58, LV_SYMBOL_RIGHT, step_btn_cb, (void *)(intptr_t)1);
+    make_button(p, 300, r1, 46, bh, LV_SYMBOL_LEFT, step_btn_cb, (void *)(intptr_t)-1);
+    make_button(p, 350, r1, 46, bh, LV_SYMBOL_RIGHT, step_btn_cb, (void *)(intptr_t)1);
 
     s_step_dd = lv_dropdown_create(p);
     lv_dropdown_set_options_static(s_step_dd, k_step_opts);
     lv_dropdown_set_dir(s_step_dd, LV_DIR_TOP);
-    lv_obj_set_pos(s_step_dd, 530, r1 + 6);
-    lv_obj_set_width(s_step_dd, 126);
+    lv_obj_set_pos(s_step_dd, 402, r1 + 4);
+    lv_obj_set_width(s_step_dd, 112);
+    lv_obj_set_style_pad_hor(s_step_dd, 8, 0);
     lv_obj_add_event_cb(s_step_dd, step_dd_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
-    make_button(p, 664, r1, 112, 58, LV_SYMBOL_KEYBOARD " Freq", freq_btn_cb, NULL);
+    lv_obj_t *fb = make_button(p, 520, r1, 58, bh, "Freq", freq_btn_cb, NULL);
+    lv_obj_set_style_pad_hor(fb, 0, 0);
 
     s_band_dd = lv_dropdown_create(p);
-    static char band_opts[640];
+    static char band_opts[900];
     strlcpy(band_opts, "-- band presets --\n", sizeof(band_opts));
     for (size_t i = 0; i < sizeof(k_bands) / sizeof(k_bands[0]); i++) {
         strlcat(band_opts, k_bands[i].name, sizeof(band_opts));
@@ -2427,14 +2682,30 @@ static void build_radio_tab(lv_obj_t *p)
     lv_dropdown_set_options_static(s_band_dd, band_opts);
     lv_dropdown_set_text(s_band_dd, "Band");
     lv_dropdown_set_dir(s_band_dd, LV_DIR_TOP);
-    lv_obj_set_pos(s_band_dd, 784, r1 + 6);
-    lv_obj_set_width(s_band_dd, 146);
-    lv_obj_set_width(lv_dropdown_get_list(s_band_dd), 232); /* the names need the old width */
+    lv_obj_set_pos(s_band_dd, 584, r1 + 4);
+    lv_obj_set_width(s_band_dd, 92);
+    lv_obj_set_style_pad_hor(s_band_dd, 8, 0);
+    lv_obj_set_width(lv_dropdown_get_list(s_band_dd), 232); /* wider than the button: the names need it */
     lv_obj_add_event_cb(s_band_dd, band_dd_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    fav_button(p, 936, r1, 82, 58); /* favourites (stations, songs) */
+    fav_button(p, 682, r1, 76, bh); /* favourites (stations, songs) */
+
+    s_zoom_out_btn = make_button(p, 772, r1, 46, bh, LV_SYMBOL_MINUS, zoom_cb, (void *)(intptr_t)-1);
+    s_zoom_lbl = make_label(p, &ui_font_16, 818, r1 + 16, "1x");
+    lv_obj_set_width(s_zoom_lbl, 38);
+    lv_obj_set_style_text_align(s_zoom_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    s_zoom_in_btn = make_button(p, 856, r1, 46, bh, LV_SYMBOL_PLUS, zoom_cb, (void *)(intptr_t)1);
+    lv_obj_t *wb = make_button(p, 908, r1, 52, bh, "Water-\nfall", wfall_cb, NULL); /* normal > small > off */
+    s_lock_btn = make_button(p, 964, r1, 54, bh, "Lock", lock_cb, NULL);
+    lv_obj_t *small[2] = {wb, s_lock_btn};
+    for (int i = 0; i < 2; i++) {
+        lv_obj_set_style_pad_all(small[i], 0, 0);
+        lv_obj_set_style_text_font(small[i], &ui_font_14, 0);
+        lv_obj_set_style_text_align(small[i], LV_TEXT_ALIGN_CENTER, 0);
+    }
+    refresh_plot_tools();
 
     /* row 2 */
-    const int r2 = CTRL_Y + 88;
+    const int r2 = CTRL_Y + 80;
     s_vol_lbl = make_label(p, &ui_font_16, 10, r2 - 2, "Vol");
     s_vol_sl = make_slider(p, 82, r2, 120, 0, 100, audio_out_get_volume(), vol_cb);
     eq_button(p, 214, r2 - 14); /* equaliser next to the volume */

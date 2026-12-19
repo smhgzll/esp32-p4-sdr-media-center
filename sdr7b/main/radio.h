@@ -34,6 +34,14 @@ typedef enum {
     RADIO_APP_COUNT
 } radio_app_t;
 
+/* Size of the waterfall on the radio tab; the spectrum takes the height that is left. */
+typedef enum {
+    RADIO_WF_NORMAL = 0,
+    RADIO_WF_SMALL,
+    RADIO_WF_OFF,
+    RADIO_WF_COUNT
+} radio_waterfall_t;
+
 #define RADIO_MAX_GAINS 32
 #define RADIO_SQUELCH_OFF (-150)
 
@@ -52,7 +60,8 @@ typedef struct {
     uint32_t usb_overruns;
     float channel_dbfs;
     bool squelch_open;
-    bool stereo;              /* WFM: FM stereo pilot locked */
+    bool stereo;              /* WFM: playing in stereo (pilot locked, not switched to mono) */
+    bool mono;                /* WFM: mono chosen by the user */
     int squelch_db;
     bool gain_auto;
     int gain_tenth_db;
@@ -66,6 +75,8 @@ typedef struct {
     int ppm;
     int deemph_us;
     int brightness;           /* 5..100 % */
+    uint8_t zoom;             /* radio tab spectrum: 1 (whole captured band), 2, 4 .. DSP_ZOOM_MAX */
+    uint8_t waterfall;        /* radio_waterfall_t */
     bool loc_valid;
     double loc_lat, loc_lon;
     float dsp_load;           /* 0..1 of one core */
@@ -87,6 +98,8 @@ void radio_set_gain(bool automatic, int tenth_db);
 void radio_set_squelch(int dbfs);
 void radio_set_ppm(int ppm);
 void radio_set_deemph(int tau_us);
+/** WFM: true = always mono, false = stereo when the station has it. */
+void radio_set_mono(bool mono);
 void radio_set_bias_tee(bool on);
 /** RTL2832 digital AGC: -1 automatic (on only for HF direct sampling), 0 off, 1 on. Not saved (console test). */
 void radio_set_rtl_agc(int mode);
@@ -103,6 +116,15 @@ void radio_reset_usb_guard(void);
  * @return true if out_db was updated. *rate_sps gets the frame's sample rate.
  */
 bool radio_get_spectrum(float *out_db, uint32_t *center_hz, uint32_t *rate_sps, uint32_t *seq);
+
+/** Zoom of the radio tab's spectrum, 1..DSP_ZOOM_MAX (rounded down to a power of two). */
+void radio_set_zoom(int zoom);
+void radio_set_waterfall(radio_waterfall_t size);
+/**
+ * Like radio_get_spectrum(), but the zoomed view around the tuned frequency when a zoom is set. The view keeps its
+ * place while the frequency stays well inside it. *span_hz is the width of the DSP_FFT_SIZE bins.
+ */
+bool radio_get_view(float *out_db, uint32_t *center_hz, uint32_t *span_hz, uint32_t *seq);
 
 /* Decoder results (safe from the UI task). */
 size_t radio_get_aircraft(adsb_aircraft_t *out, size_t max);
@@ -129,6 +151,8 @@ void radio_get_usb_stats(radio_usb_stats_t *out);
 /** IQ bytes the driver delivered since boot (wraps), including blocks the app had to drop. */
 uint32_t radio_rx_bytes(void);
 const char *radio_health_name(uint8_t health);
+/** Smallest free stack the DSP task ever had, in bytes. */
+uint32_t radio_dsp_stack_free(void);
 
 /* ---- DAB+ ---- */
 #define DAB_NUM_CHANNELS 38

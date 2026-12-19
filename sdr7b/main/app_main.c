@@ -46,6 +46,13 @@ static const char *TAG = "sdr7b";
  * all (the microSD card could not be mounted, 2026-12-07). 20 lines (40 KB) render the same, in more strips. */
 #define DRAW_BUF_LINES 20
 
+static esp_lcd_panel_handle_t s_panel;
+
+bool ui_frame_buffers(void *fb[3])
+{
+    return s_panel && esp_lcd_dpi_panel_get_frame_buffer(s_panel, 3, &fb[0], &fb[1], &fb[2]) == ESP_OK;
+}
+
 static lv_display_t *display_start(void)
 {
     esp_lv_adapter_config_t acfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
@@ -58,6 +65,7 @@ static lv_display_t *display_start(void)
     if (bsp_display_new_with_handles(NULL, &lcd) != ESP_OK) {
         return NULL;
     }
+    s_panel = lcd.panel;
     /* The GT911 reports coordinates 180 deg from the panel's native scan.
      * LVGL already rotates touch points together with the display, so:
      *   display 0 deg   -> mirror both touch axes in the driver

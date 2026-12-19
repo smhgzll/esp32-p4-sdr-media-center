@@ -2,7 +2,24 @@
 
 A standalone RTL-SDR receiver and multimedia center for the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B, powered entirely by ESP32-P4 — no Linux or Raspberry Pi required.
 
+**This project is built with AI:** the code and the documentation are written with an AI coding agent and tried on
+a real board where possible. What has and has not been tested is listed in
+[Status and known limits](#status-and-known-limits).
+
 ![DAB+ with slideshow](gallery/dab-number1-fm-slideshow.jpg)
+
+## What's new in v0.3.1
+
+- **Zoom** on the RADIO spectrum: **−** / **+** go from 1x (960 kHz) to 32x (30 kHz, 29 Hz per pixel). It is a finer
+  FFT of the zoomed part, not a stretched picture.
+- **Waterfall** button: normal, small or off; the spectrum takes the space. **Lock** stops taps and drags on the
+  spectrum from tuning. The buttons sit below the pictures, so pressing them never changes the frequency.
+- **Stereo / Mono** switch for FM, above the mode.
+- **Ham radio:** band presets for 80, 40, 30, 20, 17, 15, 12 and 10 m and a 10 Hz tuning step.
+- **Fixed:** the bias-T lost its power when the receiver changed mode (for example FM to DAB+ and back), although
+  the switch still said "on". Unplugging the dongle now switches it off. (The voltage on the antenna socket has not
+  been measured yet.)
+- **RTL-SDR driver** updated from 0.9.4 to 0.99.
 
 ## What's new in v0.3.0
 
@@ -64,7 +81,7 @@ A standalone RTL-SDR receiver and multimedia center for the Waveshare ESP32-P4-W
 
 | Tab | What it does |
 | --- | --- |
-| **RADIO** | Live spectrum and waterfall (960 kHz wide). Tap to tune, drag to fine-tune. WFM (with **FM stereo** and **RDS**), NFM, AM, USB, LSB. Keypad, band presets, volume, gain, squelch. |
+| **RADIO** | Live spectrum and waterfall (960 kHz wide, **zoom** to 30 kHz). Tap to tune, drag to fine-tune, or lock it. WFM (with **FM stereo** and **RDS**), NFM, AM, USB, LSB. Keypad, presets including the HF ham bands, volume, gain, squelch. |
 | **DAB+** | Band III scan, station list with programme type and bitrate. Plays HE-AAC v2. Shows **slideshow** (cover art / logos), scrolling text (DLS), ensemble, country, broadcast time and signal quality. |
 | **TV** | **Analog TV** (PAL B/G, I, D/K, SECAM, NTSC; monochrome). Live picture with sync recovery and interlace, fullscreen, signal-based channel scan with stored and named channels, TV sound (one at a time), snapshots. Details in [sdr7b/docs/ATV.md](sdr7b/docs/ATV.md). |
 | **AIRCRAFT** | ADS-B (1090 MHz) table and radar view, with distance if you set your location. |
@@ -115,9 +132,9 @@ were taken on the board with earlier versions (console `shot`), so the themes an
 ## What you need
 
 - **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** (1024×600, ESP32-P4).
-- **An RTL-SDR dongle:** RTL-SDR Blog V3 (tested), Blog V4 / V4L, Nooelec NESDR SMArt v5.
-  This is the list the [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver
-  supports.
+- **An RTL-SDR dongle:** RTL-SDR Blog V3, Blog V4 / V4L or Nooelec NESDR SMArt v5. This is the list the
+  [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver supports. **Only the Blog V3 has been tested
+  with this project.** For HF (below 24 MHz) see [Status and known limits](#status-and-known-limits).
 - **A proper antenna** for the band you want. A Wi-Fi antenna only works for strong signals.
 - **A 5 V / 2 A power supply.** A laptop USB port may not be enough for the board plus the
   dongle.
@@ -133,8 +150,8 @@ images are not interchangeable:
 
 | Chip revision | File |
 | --- | --- |
-| v3.x (current boards) | `sdr7b-v0.3.0-esp32p4-rev3.bin` |
-| v1.x (early boards) | `sdr7b-v0.3.0-esp32p4-rev1.bin` |
+| v3.x (current boards) | `sdr7b-v0.3.1-esp32p4-rev3.bin` |
+| v1.x (early boards) | `sdr7b-v0.3.1-esp32p4-rev1.bin` |
 
 Not sure which you have? The flasher prints it (`Chip is ESP32-P4 (revision v3.2)`), or run:
 
@@ -155,19 +172,19 @@ python -m esptool --chip esp32p4 -p PORT chip_id
 - **Command line:**
 
   ```bash
-  python -m esptool --chip esp32p4 -p PORT write_flash 0x0 sdr7b-v0.3.0-esp32p4-rev3.bin
+  python -m esptool --chip esp32p4 -p PORT write_flash 0x0 sdr7b-v0.3.1-esp32p4-rev3.bin
   ```
 
 If the port does not show up, hold **BOOT**, press and release **RESET**, then release
 **BOOT** and try again. Check the download with `SHA256SUMS.txt` if you like.
 
 **Writing the full image at `0x0` resets the saved settings.** That includes stations, theme, EQ and
-Bluetooth pairings. To update from v0.1.0 or v0.2.0 and keep them, use the app-only file instead. It is on the
-[GitHub release](https://github.com/smhgzll/sdr7b/releases): `sdr7b-v0.3.0-esp32p4-rev3-app.bin`, or the
+Bluetooth pairings. To update from an older version and keep them, use the app-only file instead. It is on the
+[GitHub release](https://github.com/smhgzll/esp32-p4-sdr-media-center/releases): `sdr7b-v0.3.1-esp32p4-rev3-app.bin`, or the
 `rev1` one. Write it at `0x20000`:
 
 ```bash
-python -m esptool --chip esp32p4 -p PORT write_flash 0x20000 sdr7b-v0.3.0-esp32p4-rev3-app.bin
+python -m esptool --chip esp32p4 -p PORT write_flash 0x20000 sdr7b-v0.3.1-esp32p4-rev3-app.bin
 ```
 
 The Bluetooth audio feature also needs the experimental ESP32-C6 firmware. The image carries it, but installs
@@ -179,8 +196,8 @@ You need [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4
 **v5.5.x** (tested with v5.5.6). All other dependencies are downloaded on the first build.
 
 ```bash
-git clone https://github.com/smhgzll/esp32-p4-rtl-sdr.git
-cd esp32-p4-rtl-sdr/sdr7b
+git clone https://github.com/smhgzll/esp32-p4-sdr-media-center.git
+cd esp32-p4-sdr-media-center/sdr7b
 . ~/esp/esp-idf-v5.5.6/export.sh        # or the ESP-IDF terminal on Windows
 
 ./flash.sh /dev/ttyACM0                 # detects the chip revision, builds, flashes, opens the monitor
@@ -350,6 +367,9 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
 | `g 29.7` / `g auto` | tuner gain |
 | `sql -60` / `sql off` | squelch (dBFS) |
 | `step 12500` | tuning step (Hz) |
+| `zoom 1\|2\|4\|8\|16\|32`, `fall normal\|small\|off` | spectrum zoom, waterfall size |
+| `mono on\|off` | FM: always mono, or stereo when the station has it |
+| `tap <x> <y> [<x2> <y2> [ms]]`, `fbcheck [n]` | tests: a finger on the display; compare the panel with the drawn picture |
 | `ppm 2` | frequency correction |
 | `bias on` / `bias off` | bias-T: puts 4.5 V on the antenna cable, active antennas only |
 | `rtlagc auto\|on\|off` | RTL2832 digital AGC; `auto` (default) turns it on only below 24 MHz (direct sampling) |
@@ -427,7 +447,13 @@ Connect at 115200 baud to the "USB to UART" port and type `help`.
     on medium wave.
   - **FM stations can show up on HF** without a low-pass or FM band-stop filter: the 28.8 MHz converter folds
     88-108 MHz onto HF, and between 24 and about 30 MHz the tuner itself picks FM up on its harmonics.
-  - A Blog V4 has a real HF upconverter and works much better below 24 MHz.
+  - **The spectrum folds at 14.4 MHz** in direct sampling: a signal at 10 MHz also shows up at 18.8 MHz. Only a
+    filter in front of the dongle tells them apart.
+  - **Blog V4 / V4L** have a real 28.8 MHz upconverter for HF, which the driver uses by itself, so the tuner with its
+    amplifier and filters works below 24 MHz too. That should be clearly better than direct sampling, but it is not
+    tested with this project. A strong medium-wave station can appear mirrored at 28.8 MHz minus its frequency
+    (27.2-28.3 MHz, the lower end of 10 m).
+  - **SSB on HF** (80-10 m) has only been checked with test signals on a PC, not with a real station.
 - **Not supported:** old DAB (MP2) stations; only DAB+ is decoded.
 - **One task at a time:** with one dongle, only one band can be received.
 - **Power and hot-plugging:** plugging the dongle in while the board runs from a weak USB port

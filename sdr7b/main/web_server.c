@@ -140,6 +140,7 @@ static esp_err_t h_status(httpd_req_t *req)
     jb_bool(&j, "sql_open", s_rs->squelch_open);
     jb_int(&j, "sql", s_rs->squelch_db);
     jb_bool(&j, "stereo", s_rs->stereo);
+    jb_bool(&j, "mono", s_rs->mono);
     jb_bool(&j, "gain_auto", s_rs->gain_auto);
     jb_num(&j, "gain", s_rs->gain_tenth_db / 10.0, 1);
     jb_bool(&j, "has_gain", s_rs->has_gain);
@@ -921,6 +922,8 @@ static void run(const web_cmd_t *c)
         radio_set_brightness((int)c->a);
     } else if (!strcmp(op, "theme") && c->has_a && c->a >= 0 && c->a < UI_THEME_COUNT) {
         ui_theme_set((int)c->a);
+    } else if (!strcmp(op, "mono") && c->has_a) {
+        radio_set_mono(c->a != 0);
     } else if (!strcmp(op, "bias") && c->has_a) {
         radio_set_bias_tee(c->a != 0);
     } else if (!strcmp(op, "ppm") && c->has_a && c->a > -200 && c->a < 200) {

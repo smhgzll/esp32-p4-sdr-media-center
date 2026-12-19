@@ -9,7 +9,7 @@ This file is for people who want to change the code.
 | --- | --- |
 | `app_main.c` | start-up: NVS, display (BSP), audio, Bluetooth manager, radio, SSTV, UI, console |
 | `radio.c` | owns the esp_rtl_sdr driver: start/retune/gain, IQ block pool, DSP task, apps (listen / ADS-B / AIS / ISM / DAB), DAB scan, settings in NVS |
-| `dsp.c`, `dsp_util.c` | NCO, decimating FIRs, WFM (+ stereo PLL), NFM, AM, SSB, spectrum FFT |
+| `dsp.c`, `dsp_util.c` | NCO, decimating FIRs, WFM (+ stereo PLL), NFM, AM, SSB, spectrum FFT, zoomed spectrum (shift, half-band decimators, 2048-point FFT) |
 | `audio_out.c` | audio router: converts once, stereo ring for the ES8311 speaker and the optional PCM5102A (second I2S), copy into the Bluetooth queue; output set and fallback from `audio_route.c` |
 | `ui_theme.c` | themes: semantic palettes (Graphite, Nord, Mocha, Tokyo Night, two night themes) through `ui_hex` / `ui_col565`, one widget style for every page (a child LVGL theme), one type scale (14/16/20/48) with Latin Extended fallback fonts (`fonts/`); costs nothing per frame; switching rebuilds the UI in place (`ui_rebuild`) |
 | `audio_eq.c`, `ui_eq.c` | audio DSP for every source before the volume: 10-band graphic EQ (RBJ peaking, band-interaction compensation), auto preamp, peak limiter; lock-free settings hand-over; EQ page |

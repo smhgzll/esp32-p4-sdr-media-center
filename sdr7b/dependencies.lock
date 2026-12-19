@@ -1,6 +1,6 @@
 dependencies:
   esp_rtl_sdr:
-    component_hash: b5fe5b4061f973f2c229e6df134b47ee3889ef34a873c08922c42d900d90289a
+    component_hash: 6bcee95be1665350d6cffa789d3e367e01ad1fdf650b89e9e3fa25644a9ef08b
     dependencies:
     - name: idf
       version: '>=5.5.0'
@@ -15,7 +15,7 @@ dependencies:
     targets:
     - esp32p4
     - esp32s31
-    version: 43474869e061a78c209091f9b3a65c498ae64fb4
+    version: f24844cf579fab1b74137edc80901f1c502cc478
   espressif/button:
     component_hash: 26345e8700d3c6435925f9a8f246d224f9c1b99f937c243fe400844eec514b4a
     dependencies:
@@ -432,6 +432,6 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - waveshare/esp32_p4_wifi6_touch_lcd_7b
-manifest_hash: ef71bb98d9bc168eb1a1088cec4200be1829c33f5cb9a2229b09e1bb2775e5c0
+manifest_hash: dff12a9dcabf7be3648630b9ecc5f9d998f85681e931fc22ec383a2a8ebaff2c
 target: esp32p4
 version: 2.0.0

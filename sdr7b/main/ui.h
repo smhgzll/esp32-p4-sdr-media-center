@@ -21,8 +21,14 @@ void *ui_snapshot(bool top, uint32_t timeout_ms, int *w, int *h, int *stride);
 void ui_snapshot_free(void *snap);
 /** The whole display as shown: the screen with the top layer (pages, icons) over it. Free with ui_snapshot_free(). */
 void *ui_snapshot_full(uint32_t timeout_ms, int *w, int *h, int *stride);
+/** The panel's three frame buffers (app_main.c). */
+bool ui_frame_buffers(void *fb[3]);
+/** Console test: is the frame on the panel the one LVGL drew? Prints the pixels that differ, `rounds` times. */
+void ui_fb_check(int rounds);
 /** A tap (or a press of hold_ms) at screen coordinates, from the web page. Any task. */
 void ui_remote_touch(int x, int y, int hold_ms);
+/** The same with the finger moving from x,y to x2,y2 during hold_ms (console tests). */
+void ui_remote_drag(int x, int y, int x2, int y2, int hold_ms);
 
 #ifdef __cplusplus
 }

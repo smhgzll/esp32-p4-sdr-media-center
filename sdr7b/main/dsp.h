@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include "dsp_util.h"     /* cf32_t */
 
 #ifdef __cplusplus
 extern "C" {
@@ -73,8 +74,15 @@ size_t dsp_chain_process(dsp_chain_t *d, const uint8_t *iq, size_t bytes,
 
 /** WFM: 19 kHz pilot locked and L-R being decoded. */
 bool dsp_chain_stereo(const dsp_chain_t *d);
+/** WFM: play L+R only, whatever the station sends (a weak stereo signal hisses; mono is ~20 dB quieter). */
+void dsp_chain_set_mono(dsp_chain_t *d, bool mono);
 /** WFM: pilot amplitude (fraction of 75 kHz deviation, ~0.09 nominal). */
 float dsp_chain_pilot_level(const dsp_chain_t *d);
+/** Called with the DSP_MID_RATE signal centred on the tuned channel (flat to about +-80 kHz for WFM, +-50 kHz for the
+ *  other modes); NULL switches it off. */
+typedef void (*dsp_mid_fn)(void *ctx, const cf32_t *x, uint32_t n);
+void dsp_chain_set_mid_tap(dsp_chain_t *d, dsp_mid_fn fn, void *ctx);
+
 /** Mean channel power of the last processed block in dBFS. */
 float dsp_chain_channel_dbfs(const dsp_chain_t *d);
 
@@ -88,6 +96,37 @@ bool spectrum_feed(spectrum_t *s, const uint8_t *iq, size_t bytes, uint32_t inte
 /** Copy the averaged, fft-shifted power spectrum in dB (DSP_FFT_SIZE values). */
 void spectrum_get_db(spectrum_t *s, float *out_db);
 void spectrum_reset(spectrum_t *s);
+
+/*
+ * Zoomed view of part of the captured band with real extra resolution: the
+ * band is shifted to the view centre, decimated, and transformed with a
+ * 2048-point FFT of which the middle DSP_FFT_SIZE bins (= the view) are kept.
+ * One frame is DSP_FFT_SIZE dB values over DSP_IQ_RATE / zoom Hz.
+ *
+ * The input is either the raw IQ, or (cheap, for narrow views) the 240 kHz
+ * signal around the tuned channel that the receive chain makes anyway
+ * (dsp_chain_set_mid_tap). For each block: begin(), push, finish().
+ */
+#define DSP_ZOOM_MAX 32     /* powers of two: 2 .. 32 (30 kHz, 29 Hz per bin) */
+
+typedef struct spectrum_zoom spectrum_zoom_t;
+
+spectrum_zoom_t *spectrum_zoom_create(void);
+/** Zoom (2..DSP_ZOOM_MAX, a power of two), input rate (DSP_IQ_RATE, or DSP_MID_RATE for zoom >= 8) and the view
+ *  centre relative to the centre of the input. Restarts the average. */
+void spectrum_zoom_set(spectrum_zoom_t *z, int zoom, uint32_t rate, int32_t offset_hz);
+/** The centre of the input moved while the signals stayed continuous (the receive chain was retuned). */
+void spectrum_zoom_shift(spectrum_zoom_t *z, int32_t offset_hz);
+/** n input samples follow, a frame is wanted every `interval` of them. false: not needed for the next frame, leave
+ *  them out. */
+bool spectrum_zoom_begin(spectrum_zoom_t *z, uint32_t n, uint32_t interval);
+void spectrum_zoom_push_iq(spectrum_zoom_t *z, const uint8_t *iq, uint32_t n);
+void spectrum_zoom_push(spectrum_zoom_t *z, const cf32_t *x, uint32_t n);
+/** End of the block; true when a new frame is ready. */
+bool spectrum_zoom_finish(spectrum_zoom_t *z);
+void spectrum_zoom_get_db(spectrum_zoom_t *z, float *out_db);
+/** Samples were lost: start the history over. */
+void spectrum_zoom_gap(spectrum_zoom_t *z);
 
 #ifdef __cplusplus
 }

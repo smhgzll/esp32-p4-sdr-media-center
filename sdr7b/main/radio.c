@@ -93,6 +93,7 @@ static slot_t s_slots[POOL_SLOTS];
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static radio_snapshot_t s_state;        /* guarded by s_lock */
+static TaskHandle_t s_dsp_task;
 static volatile bool s_mode_dirty;
 static volatile bool s_app_dirty;
 static volatile bool s_deemph_dirty;
@@ -105,6 +106,14 @@ static spectrum_t *s_spec;
 static volatile uint32_t s_spec_seq;
 static volatile uint32_t s_spec_center;
 static volatile uint32_t s_spec_rate;
+static volatile uint32_t s_spec_wanted_ms; /* last radio_get_spectrum(): the zoomed view does not need this one */
+static spectrum_zoom_t *s_zoom;          /* created by the DSP task at the first zoom */
+static bool s_zoom_ready;                /* DSP task only, like the next two */
+static uint32_t s_zoom_center, s_zoom_span;
+static struct {
+    bool zoomed;
+    uint32_t center, span, seq;
+} s_view;                                /* guarded by s_lock */
 
 /* decoders (created by the DSP task) */
 static adsb_t *s_adsb;
@@ -163,6 +172,7 @@ static void settings_load(void)
     s_state.deemph_us = CONFIG_SDR7B_WFM_DEEMPH_US;
     s_state.brightness = 80;
     s_state.app = RADIO_APP_LISTEN;
+    s_state.zoom = 1;
     s_dab.channel = DAB_DEFAULT_CH;
 
     nvs_handle_t h;
@@ -179,6 +189,9 @@ static void settings_load(void)
         if (nvs_get_i32(h, "ppm", &i) == ESP_OK) s_state.ppm = i;
         if (nvs_get_i32(h, "deemph", &i) == ESP_OK && (i == 50 || i == 75)) s_state.deemph_us = i;
         if (nvs_get_i32(h, "bri", &i) == ESP_OK && i >= 5 && i <= 100) s_state.brightness = i;
+        if (nvs_get_u8(h, "zoom", &b) == ESP_OK && b >= 1 && b <= DSP_ZOOM_MAX && !(b & (b - 1))) s_state.zoom = b;
+        if (nvs_get_u8(h, "mono", &b) == ESP_OK) s_state.mono = b;
+        if (nvs_get_u8(h, "wfall", &b) == ESP_OK && b < RADIO_WF_COUNT) s_state.waterfall = b;
         if (nvs_get_i32(h, "dabch", &i) == ESP_OK && i >= 0 && i < DAB_NUM_CHANNELS) s_dab.channel = i;
         if (nvs_get_u32(h, "dabsid", &u) == ESP_OK) s_dab.playing_sid = u;
         if (nvs_get_u8(h, "locv", &b) == ESP_OK && b && nvs_get_i32(h, "lat", &la) == ESP_OK &&
@@ -210,6 +223,9 @@ static void settings_save(void)
     nvs_set_i32(h, "ppm", st.ppm);
     nvs_set_i32(h, "deemph", st.deemph_us);
     nvs_set_i32(h, "bri", st.brightness);
+    nvs_set_u8(h, "zoom", st.zoom);
+    nvs_set_u8(h, "wfall", st.waterfall);
+    nvs_set_u8(h, "mono", st.mono);
     portENTER_CRITICAL(&s_lock);
     const int32_t dabch = s_dab.channel;
     const uint32_t dabsid = s_dab.playing_sid;
@@ -444,6 +460,92 @@ static void dab_audio_reset(void)
     dab_sls_clear();
 }
 
+static void zoom_tap(void *ctx, const cf32_t *x, uint32_t n)
+{
+    (void)ctx;
+    spectrum_zoom_push(s_zoom, x, n);
+}
+
+/*
+ * Zoomed view of the radio tab, called before the receive chain runs on a block. The view follows the VFO, but only
+ * when that gets near the edge of the view, so that a tap on a signal moves the marker there and not the whole
+ * picture. Narrow views take the 240 kHz signal of the chain (tap set here); doing that work twice overloaded the core.
+ */
+static void zoom_prepare(dsp_chain_t *chain, const slot_t *s, uint32_t vfo, demod_mode_t mode, int zoom, bool gap)
+{
+    static struct {
+        int zoom;
+        bool mid;
+        uint32_t view, freq, vfo;
+    } c;
+    dsp_chain_set_mid_tap(chain, NULL, NULL);
+    s_zoom_ready = false;
+    if (zoom <= 1) {
+        c.zoom = 0;
+        return;
+    }
+    if (!s_zoom) {
+        s_zoom = spectrum_zoom_create();
+        if (!s_zoom) {
+            radio_set_zoom(1); /* out of memory */
+            return;
+        }
+    }
+    const bool mid = zoom >= 16 || (zoom == 8 && mode == DEMOD_WFM); /* as wide as the chain's first filter allows */
+    const int32_t span = LISTEN_RATE / zoom;
+    const int32_t keep = zoom == 8 ? span / 5 : span * 2 / 5;
+    const int32_t room = (LISTEN_RATE - span) / 2; /* how far the view may be from the tuner centre */
+    int64_t v = c.view;
+    if (zoom != c.zoom || llabs((int64_t)vfo - v) > keep) {
+        v = vfo;
+    }
+    if (v > (int64_t)s->freq + room) {
+        v = (int64_t)s->freq + room;
+    }
+    if (v < (int64_t)s->freq - room) {
+        v = (int64_t)s->freq - room;
+    }
+    const int32_t off = (int32_t)(v - (int64_t)(mid ? vfo : s->freq));
+    if (zoom != c.zoom || mid != c.mid || (uint32_t)v != c.view || s->freq != c.freq) {
+        spectrum_zoom_set(s_zoom, zoom, mid ? DSP_MID_RATE : LISTEN_RATE, off);
+    } else if (gap) {
+        spectrum_zoom_gap(s_zoom);
+    }
+    if (mid && vfo != c.vfo) {
+        spectrum_zoom_shift(s_zoom, off);
+    }
+    c.zoom = zoom;
+    c.mid = mid;
+    c.view = (uint32_t)v;
+    c.freq = s->freq;
+    c.vfo = vfo;
+
+    const uint32_t div = mid ? LISTEN_RATE / DSP_MID_RATE : 1;
+    if (spectrum_zoom_begin(s_zoom, s->bytes / 2 / div, LISTEN_RATE / SPECTRUM_FPS / div)) {
+        if (mid) {
+            dsp_chain_set_mid_tap(chain, zoom_tap, NULL);
+        } else {
+            spectrum_zoom_push_iq(s_zoom, s->data, s->bytes / 2);
+        }
+    }
+    s_zoom_ready = true;
+    s_zoom_center = c.view;
+    s_zoom_span = span;
+}
+
+/* After the receive chain: the transform, when it is time for a frame. */
+static void zoom_finish(void)
+{
+    if (s_zoom_ready && spectrum_zoom_finish(s_zoom)) {
+        portENTER_CRITICAL(&s_lock);
+        s_view.zoomed = true;
+        s_view.center = s_zoom_center;
+        s_view.span = s_zoom_span;
+        s_view.seq++;
+        portEXIT_CRITICAL(&s_lock);
+    }
+}
+
 static void dsp_task(void *arg)
 {
     (void)arg;
@@ -498,6 +600,8 @@ static void dsp_task(void *arg)
          * the app the user just asked for (the restart may still be pending) */
         const radio_app_t app = s_running_app;
         const uint32_t rate = s_state.sample_rate ? s_state.sample_rate : LISTEN_RATE;
+        const int zoom = s_state.zoom;
+        const bool mono = s_state.mono;
         const int deemph = s_state.deemph_us;
         const bool locv = s_state.loc_valid;
         const double lat = s_state.loc_lat, lon = s_state.loc_lon;
@@ -570,10 +674,20 @@ static void dsp_task(void *arg)
             rds_reset(rds); /* new station */
         }
 
-        if (spectrum_feed(s_spec, s->data, s->bytes, rate / SPECTRUM_FPS)) {
+        const bool zoomed = app == RADIO_APP_LISTEN && zoom > 1;
+        if ((!zoomed || now_ms() - s_spec_wanted_ms < 3000) &&
+            spectrum_feed(s_spec, s->data, s->bytes, rate / SPECTRUM_FPS)) {
             s_spec_center = s->freq;
             s_spec_rate = rate;
             s_spec_seq++;
+            if (!zoomed) {
+                portENTER_CRITICAL(&s_lock);
+                s_view.zoomed = false;
+                s_view.center = s->freq;
+                s_view.span = rate;
+                s_view.seq++;
+                portEXIT_CRITICAL(&s_lock);
+            }
         }
 
         float dbfs = -120.0f;
@@ -582,7 +696,10 @@ static void dsp_task(void *arg)
         case RADIO_APP_LISTEN: {
             tap_mode = mode;
             dsp_chain_set_offset(chain, (int32_t)((int64_t)vfo - (int64_t)s->freq));
+            dsp_chain_set_mono(chain, mono);
+            zoom_prepare(chain, s, vfo, mode, zoom, gap);
             size_t n = dsp_chain_process(chain, s->data, s->bytes, audio, sizeof(audio) / sizeof(audio[0]) / 2);
+            zoom_finish();
             stereo = dsp_chain_stereo(chain);
             dbfs = dsp_chain_channel_dbfs(chain);
             if (sql <= RADIO_SQUELCH_OFF) {
@@ -610,6 +727,7 @@ static void dsp_task(void *arg)
             break;
         case RADIO_APP_ATV:
             if (s_atv_audio) {
+                dsp_chain_set_mid_tap(chain, NULL, NULL);
                 dsp_chain_set_offset(chain, (int32_t)((int64_t)s_atv_sound_hz - (int64_t)s->freq));
                 const size_t n = dsp_chain_process(chain, s->data, s->bytes, audio, sizeof(audio) / sizeof(audio[0]) / 2);
                 dbfs = dsp_chain_channel_dbfs(chain);
@@ -774,6 +892,29 @@ static void read_device_caps(void)
     }
 }
 
+static void apply_bias_tee(bool on)
+{
+    const esp_err_t err = esp_rtl_sdr_set_bias_tee(s_sdr, on);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "bias-T %s: %s", on ? "on" : "off", esp_rtl_sdr_err_to_name(err));
+        set_message("bias-T: %s", err);
+    } else {
+        ESP_LOGI(TAG, "bias-T %s", on ? "on" : "off");
+    }
+}
+
+/* Every change of the receiver mode (DAB+, TV, ADS-B, ...) stops and starts the stream, and the driver drops the
+ * antenna supply when it stops: without this an LNA lost its power although the switch still said "on". */
+static void restore_bias_tee(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    const bool on = s_state.has_bias_tee && s_state.bias_tee;
+    portEXIT_CRITICAL(&s_lock);
+    if (on) {
+        apply_bias_tee(true);
+    }
+}
+
 static void try_start(void)
 {
     if (s_idle || esp_rtl_sdr_get_state(s_sdr) != ESP_RTL_SDR_STATE_IDLE ||
@@ -783,6 +924,10 @@ static void try_start(void)
     esp_rtl_sdr_device_info_t info = {0};
     if (esp_rtl_sdr_get_device_info(s_sdr, &info) != ESP_OK || !info.present) {
         set_status(RADIO_NO_DEVICE);
+        /* unplugged: whatever is plugged in next may have another antenna, so it starts without supply */
+        portENTER_CRITICAL(&s_lock);
+        s_state.bias_tee = false;
+        portEXIT_CRITICAL(&s_lock);
         return;
     }
     radio_snapshot_t st;
@@ -834,6 +979,7 @@ static void try_start(void)
     portEXIT_CRITICAL(&s_lock);
     read_device_caps();
     apply_gain();
+    restore_bias_tee();
     ESP_LOGI(TAG, "streaming %s: centre %u Hz @ %u S/s", radio_app_name(st.app),
              (unsigned)center, (unsigned)rate);
     msglog_add(MSG_SYS, "%s: tuner %.3f MHz, %u kS/s", radio_app_name(st.app), center / 1e6,
@@ -908,6 +1054,11 @@ static void poll_usb_stats(bool streaming)
     portENTER_CRITICAL(&s_lock);
     s_usb = u;
     portEXIT_CRITICAL(&s_lock);
+}
+
+uint32_t radio_dsp_stack_free(void)
+{
+    return s_dsp_task ? uxTaskGetStackHighWaterMark(s_dsp_task) : 0;
 }
 
 uint32_t radio_rx_bytes(void)
@@ -1137,10 +1288,9 @@ static void control_task(void *arg)
              esp_rtl_sdr_get_version_string(),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     /* DSP buffers are allocated only after the driver has what it needs. */
-    TaskHandle_t dsp_h = NULL;
-    xTaskCreatePinnedToCore(dsp_task, "dsp", 12288, NULL, 12, &dsp_h, 1);
-    if (dsp_h) {
-        ESP_LOGI(TAG, "DSP task stack at %p", (void *)pxTaskGetStackStart(dsp_h));
+    xTaskCreatePinnedToCore(dsp_task, "dsp", 12288, NULL, 12, &s_dsp_task, 1);
+    if (s_dsp_task) {
+        ESP_LOGI(TAG, "DSP task stack at %p", (void *)pxTaskGetStackStart(s_dsp_task));
     }
 
     while (true) {
@@ -1241,10 +1391,7 @@ static void control_task(void *arg)
                 radio_snapshot_t st;
                 radio_get_snapshot(&st);
                 if (streaming && st.has_bias_tee) {
-                    err = esp_rtl_sdr_set_bias_tee(s_sdr, st.bias_tee);
-                    if (err != ESP_OK) {
-                        set_message("bias-T: %s", err);
-                    }
+                    apply_bias_tee(st.bias_tee);
                 }
                 break;
             }
@@ -1413,6 +1560,14 @@ void radio_set_deemph(int tau_us)
     schedule_save();
 }
 
+void radio_set_mono(bool mono)
+{
+    portENTER_CRITICAL(&s_lock);
+    s_state.mono = mono;
+    portEXIT_CRITICAL(&s_lock);
+    schedule_save();
+}
+
 void radio_set_rtl_agc(int mode)
 {
     s_rtl_agc_mode = mode < 0 ? -1 : mode != 0;
@@ -1471,6 +1626,7 @@ void radio_reset_usb_guard(void)
 
 bool radio_get_spectrum(float *out_db, uint32_t *center_hz, uint32_t *rate_sps, uint32_t *seq)
 {
+    s_spec_wanted_ms = now_ms();
     if (!s_spec || *seq == s_spec_seq) {
         return false;
     }
@@ -1479,6 +1635,50 @@ bool radio_get_spectrum(float *out_db, uint32_t *center_hz, uint32_t *rate_sps, 
     *rate_sps = s_spec_rate ? s_spec_rate : LISTEN_RATE;
     spectrum_get_db(s_spec, out_db);
     return true;
+}
+
+bool radio_get_view(float *out_db, uint32_t *center_hz, uint32_t *span_hz, uint32_t *seq)
+{
+    portENTER_CRITICAL(&s_lock);
+    const bool fresh = s_view.seq != *seq, zoomed = s_view.zoomed;
+    if (fresh) {
+        *seq = s_view.seq;
+        *center_hz = s_view.center;
+        *span_hz = s_view.span;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    if (!fresh) {
+        return false;
+    }
+    if (zoomed) {
+        spectrum_zoom_get_db(s_zoom, out_db);
+    } else {
+        spectrum_get_db(s_spec, out_db);
+    }
+    return true;
+}
+
+void radio_set_zoom(int zoom)
+{
+    int z = 1;
+    while (z < DSP_ZOOM_MAX && 2 * z <= zoom) {
+        z *= 2;
+    }
+    portENTER_CRITICAL(&s_lock);
+    s_state.zoom = (uint8_t)z;
+    portEXIT_CRITICAL(&s_lock);
+    schedule_save();
+}
+
+void radio_set_waterfall(radio_waterfall_t size)
+{
+    if (size >= RADIO_WF_COUNT) {
+        return;
+    }
+    portENTER_CRITICAL(&s_lock);
+    s_state.waterfall = (uint8_t)size;
+    portEXIT_CRITICAL(&s_lock);
+    schedule_save();
 }
 
 size_t radio_get_aircraft(adsb_aircraft_t *out, size_t max)

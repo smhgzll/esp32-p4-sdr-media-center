@@ -681,6 +681,25 @@ static void handle(char *line)
     } else if (!strcasecmp(cmd, "atv")) {
         atv_cmd(arg);
         return;
+    } else if (!strcasecmp(cmd, "zoom") && arg) {
+        radio_set_zoom(atoi(arg));
+    } else if (!strcasecmp(cmd, "mono") && arg) {
+        radio_set_mono(!strcasecmp(arg, "on"));
+    } else if (!strcasecmp(cmd, "fbcheck")) {
+        ui_fb_check(arg ? atoi(arg) : 10);
+        return;
+    } else if (!strcasecmp(cmd, "fall") && arg) {
+        radio_set_waterfall(!strcasecmp(arg, "off") ? RADIO_WF_OFF : !strcasecmp(arg, "small") ? RADIO_WF_SMALL : RADIO_WF_NORMAL);
+    } else if (!strcasecmp(cmd, "tap") && arg) { /* a finger on the display: tap x y [x2 y2 [ms]] */
+        int v[5] = {atoi(arg), 0, -1, 0, 0};
+        for (int i = 1; i < 5 && (arg = strtok(NULL, " \t")) != NULL; i++) {
+            v[i] = atoi(arg);
+        }
+        if (v[2] < 0) {
+            ui_remote_touch(v[0], v[1], 100);
+        } else {
+            ui_remote_drag(v[0], v[1], v[2], v[3], v[4] ? v[4] : 600);
+        }
     } else if (!strcasecmp(cmd, "bri") && arg) {
         radio_set_brightness(atoi(arg));
     } else if (!strcasecmp(cmd, "s")) {
@@ -689,6 +708,7 @@ static void handle(char *line)
     } else if (!strcasecmp(cmd, "mem")) {
         heap_caps_print_heap_info(MALLOC_CAP_INTERNAL);
         mem_blocks();
+        printf("DSP task: %u bytes of stack never used\n", (unsigned)radio_dsp_stack_free());
         return;
     } else if (!strcasecmp(cmd, "rmap")) {
         if (arg && !strcasecmp(arg, "ui")) {
@@ -729,6 +749,8 @@ static void handle(char *line)
     } else {
         printf("commands: f <MHz> | m wfm|nfm|am|usb|lsb | g <dB>|auto | v <0-100> |\n"
                "          sql <dBFS>|off | step <Hz> | ppm <n> | bias on|off | s | usbreset |\n"
+               "          zoom 1|2|4|8|16|32 | fall normal|small|off | mono on|off |\n"
+               "          tap <x> <y> [<x2> <y2> [ms]] | fbcheck [n] (panel against drawn picture) |\n"
                "          app listen|adsb|ais|ism|dab|atv | atv help | bri <5-100> | dab <12C> | dabscan | dabls | dabplay <sid> | usb |\n"
                "          sstv [off|mic|radio] | dac [onboard|ext|both|force on|off] | sdr help |\n"
                "          bt help (Bluetooth audio) | out [speaker,dac,bt] | out fallback wait|mute|speaker|dac |\n"
